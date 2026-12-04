@@ -150,6 +150,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF32 (14–15 Nov 2026)",
             "id_firm": "Supreme Houzz",
+            "designer_name": "Tamie",
             "id_number": "32324567",
             "homeowner": "Mui Koh",
             "homeowner_number": "38168168",
@@ -159,6 +160,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF25 (14–16 Aug 2026)",
             "id_firm": "2JS",
+            "designer_name": "Kelly",
             "id_number": "31112222",
             "homeowner": "Tiffany Lim",
             "homeowner_number": "30120121",
@@ -168,6 +170,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF25 (14–16 Aug 2026)",
             "id_firm": "Elysian Design",
+            "designer_name": "Ned",
             "id_number": "34445556",
             "homeowner": "Ned Ho",
             "homeowner_number": "30250252",
@@ -177,6 +180,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF25 (14–16 Aug 2026)",
             "id_firm": "Fyner Studio",
+            "designer_name": "Dee",
             "id_number": "",
             "homeowner": "Rin Ho",
             "homeowner_number": "30150151",
@@ -186,6 +190,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF23 (11–12 Jul 2026)",
             "id_firm": "Inori",
+            "designer_name": "Dee",
             "id_number": "",
             "homeowner": "Backup Person",
             "homeowner_number": "30160161",
@@ -195,6 +200,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF22 (27–28 Jun 2026)",
             "id_firm": "Supreme Houzz",
+            "designer_name": "Lee",
             "id_number": "32324567",
             "homeowner": "Jo Tan",
             "homeowner_number": "63434567",
@@ -204,6 +210,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF10 (1–2 Nov 2025)",
             "id_firm": "Ciseern",
+            "designer_name": "Avery",
             "id_number": "31234567",
             "homeowner": "Sam Lee",
             "homeowner_number": "62342342",
@@ -213,6 +220,7 @@ def test_build_rows_matches_original_rules():
         {
             "event": "RF9 (25–26 Oct 2025)",
             "id_firm": "Ciseern",
+            "designer_name": "Avery Quek",
             "id_number": "31234567",
             "homeowner": "Alex Tan",
             "homeowner_number": "61234567",
@@ -270,6 +278,7 @@ def test_form_csv_is_not_a_source():
         {
             "event": "RF9 (25–26 Oct 2025)",
             "id_firm": "Empyrean",
+            "designer_name": "",
             "id_number": "",
             "homeowner": "Firdaus",
             "homeowner_number": "61230000",

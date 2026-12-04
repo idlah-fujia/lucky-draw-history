@@ -513,6 +513,7 @@ def build_rows(pre_csv: str, sb_get: GetFn, constants: dict | None = None) -> li
         {
             "event": entry["event"],
             "id_firm": entry["firm"],
+            "designer_name": entry.get("_designer_internal", ""),
             "id_number": entry["id_number"],
             "homeowner": entry["homeowner"],
             "homeowner_number": entry["homeowner_number"],

@@ -5,6 +5,7 @@ from __future__ import annotations
 FIELDS: tuple[tuple[str, str], ...] = (
     ("event", "Event"),
     ("id_firm", "ID Firm"),
+    ("designer_name", "Designer Name"),
     ("id_number", "ID Number"),
     ("homeowner", "Homeowner"),
     ("homeowner_number", "Homeowner Number"),

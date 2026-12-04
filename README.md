@@ -7,7 +7,7 @@ Winner history is built in memory from two sources:
 - `data/pre_renocode.csv.enc.b64.txt` — winners from before Renocode
 - Supabase REST (`events`, `attendees`, `attendees_rf23_draft_backup`, `audit_log`), read with GET only
 
-A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The service pulls Supabase when it starts and again at 8pm SGT on event days and the day after. A failed pull keeps the last good list. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
+A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, or Renocode `lucky_draw[].designer`, backfilled from the audit log); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The service pulls Supabase when it starts and again at 8pm SGT on event days and the day after. A failed pull keeps the last good list. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
 
 ## Run locally
 

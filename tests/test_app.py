@@ -33,6 +33,8 @@ def test_admin_full_list_search_and_event_filter(client):
     assert "Pat Lee" in response.text
     assert "Jo Tan" in response.text
     assert "Value" in response.text
+    assert "Designer Name" in response.text
+    assert "Robin Ash" in response.text
     assert "$60" in response.text
     assert "Last updated 25 Nov 2026, 4:47 pm SGT" in response.text
 

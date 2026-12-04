@@ -20,6 +20,7 @@ ROWS = [
     {
         "event": "RF1 (1 Jan 2026)",
         "id_firm": "North Studio",
+        "designer_name": "Robin Ash",
         "id_number": "11112222",
         "homeowner": "Pat Lee",
         "homeowner_number": "33334444",
@@ -29,6 +30,7 @@ ROWS = [
     {
         "event": "RF2 (2 Feb 2026)",
         "id_firm": "South Studio",
+        "designer_name": "Kai Moss",
         "id_number": "55556666",
         "homeowner": "Jo Tan",
         "homeowner_number": "77778888",
