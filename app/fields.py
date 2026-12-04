@@ -9,6 +9,7 @@ FIELDS: tuple[tuple[str, str], ...] = (
     ("homeowner", "Homeowner"),
     ("homeowner_number", "Homeowner Number"),
     ("item_won", "Item Won"),
+    ("prize_value", "Value"),
 )
 
 FIELD_KEYS: tuple[str, ...] = tuple(key for key, _label in FIELDS)

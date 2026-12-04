@@ -1,9 +1,9 @@
 """In-memory port of the original lucky-draw refresh script.
 
-The row rules match that script: pre-Renocode CSV, live Renocode tables
-(events, attendees, attendees_rf23_draft_backup, audit_log), and the Google
-Form CSV. Phone maps that were hard-coded in the original are loaded from
-the encrypted designer-constants file and are empty when that file is absent.
+The row rules match that script: pre-Renocode CSV and live Renocode tables
+(events, attendees, attendees_rf23_draft_backup, audit_log). Phone maps that
+were hard-coded in the original are loaded from the encrypted
+designer-constants file and are empty when that file is absent.
 Nothing is written to disk.
 """
 
@@ -119,6 +119,58 @@ def clean_str(value: Any) -> str:
         return ""
     text = re.sub(r"[\u202a\u202c\u200e\u2068\u2069\u2060\xa0]", " ", str(value))
     return re.sub(r"\s+", " ", text).strip()
+
+
+_PRIZE_ID = re.compile(r"^(?:GRAB|FP|IKEA)(\d{2,3})$", re.I)
+_CURRENCY_FIRST = re.compile(
+    r"(?:s\$|sgd|usd|\$)\s*([0-9]{1,5}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)",
+    re.I,
+)
+_AMOUNT_THEN_CURRENCY = re.compile(
+    r"([0-9]{1,5}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)\s*(?:s\$|sgd|usd|dollars?|\$)",
+    re.I,
+)
+_AMOUNT_THEN_BRAND = re.compile(
+    r"(?:^|[^0-9])(\d{2,3})\s*(?:grab|garb|ntuc|nutc|fair\s*price|fairprice|fairprize|ikea|fp|voucher)",
+    re.I,
+)
+_BRAND_THEN_AMOUNT = re.compile(
+    r"(?:grab|garb|ntuc|nutc|fair\s*price|fairprice|fairprize|ikea|fp|voucher|boucher|vouncher|gift card)"
+    r"\s*(?:voucher|vouchers|boucher|vouncher|gift card)?\s*\$?\s*(\d{2,3})",
+    re.I,
+)
+_BARE_AMOUNT = re.compile(r"^\$?\s*([0-9]{1,5}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)\s*$")
+
+
+def _format_sgd(amount: float) -> str:
+    if amount == int(amount):
+        return f"${int(amount)}"
+    return f"${amount:g}"
+
+
+def parse_prize_value(value: Any) -> str:
+    """Return a face value like '$40' when the prize name states one; else ''."""
+    text = clean_str(value)
+    if not text or text in {"-", "—", "–", "NIL", "N/A", "NA"}:
+        return ""
+    if "iphone" in text.lower():
+        return ""
+    match = _PRIZE_ID.fullmatch(text)
+    if match:
+        return _format_sgd(float(match.group(1)))
+    match = _CURRENCY_FIRST.search(text) or _AMOUNT_THEN_CURRENCY.search(text)
+    if match:
+        return _format_sgd(float(match.group(1).replace(",", "")))
+    match = _AMOUNT_THEN_BRAND.search(text) or _BRAND_THEN_AMOUNT.search(text)
+    if match:
+        return _format_sgd(float(match.group(1)))
+    match = _BARE_AMOUNT.fullmatch(text)
+    if match:
+        amount = float(match.group(1).replace(",", ""))
+        if 2000 <= amount <= 2035:
+            return ""
+        return _format_sgd(amount)
+    return ""
 
 
 def canon_firm(value: Any) -> str:
@@ -277,15 +329,13 @@ def _read_csv(text: str) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(text or "")))
 
 
-def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | None = None) -> list[dict[str, str]]:
-    """Return winner rows in the original order. Each row has the six public fields."""
+def build_rows(pre_csv: str, sb_get: GetFn, constants: dict | None = None) -> list[dict[str, str]]:
+    """Return winner rows in the original order. Each row has the public fields."""
     canon = normalize_constants(constants)
     verified = canon["VERIFIED_TYPO_CANONICAL"]
     whatsapp = canon["WHATSAPP_KNOWN_NUMBERS"]
-    spouse_matches = canon["FORM_SPOUSE_MATCH_TO_EXISTING"]
 
     pre_raw = _read_csv(pre_csv)
-    form_raw = _read_csv(form_csv)
 
     events_list = sb_get("events?select=*")
     events_by_id = {event["id"]: event for event in events_list}
@@ -295,11 +345,6 @@ def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | Non
     logs_by_aid: dict[tuple, list] = defaultdict(list)
     for log in rc_logs:
         logs_by_aid[(log["event_id"], log["attendee_id"])].append(log)
-
-    form_by_phone: dict[str, list] = defaultdict(list)
-    for idx, form_row in enumerate(form_raw, 1):
-        for phone in extract_sg_phones(form_row["Homeowner Number"]):
-            form_by_phone[phone].append((idx, form_row))
 
     designer_phone_counts: dict[tuple, Counter] = defaultdict(Counter)
     designer_first_counts: dict[tuple, Counter] = defaultdict(Counter)
@@ -324,12 +369,6 @@ def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | Non
             canon_firm(row["firm"] or row["firm_raw"]),
             row["designer"],
             row["designer_phone"] or row["designer_phone_raw"],
-        )
-    for form_row in form_raw:
-        add_designer_obs(
-            canon_firm(form_row["Interior Design Company"]),
-            form_row["Designer Name"],
-            form_row["Designer Number"],
         )
 
     def lookup_designer_phone(firm_canon: str, designer_raw: Any) -> str:
@@ -359,28 +398,7 @@ def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | Non
             for phone in extract_sg_phones(row["homeowner_phone"] or row["homeowner_phone_raw"]):
                 pre_rf22_by_phone[phone] = row
 
-    matched_form_indices: set[int] = set()
     entries: list[dict[str, str]] = []
-
-    def try_enrich_from_form(ho_phones, firm_canon, designer_cur, id_num_cur, target_idx=None):
-        candidates = []
-        if target_idx is not None:
-            candidates = [(target_idx, form_raw[target_idx - 1])]
-        else:
-            for phone in ho_phones:
-                for idx, form_row in form_by_phone.get(phone, []):
-                    form_firm = canon_firm(form_row["Interior Design Company"])
-                    if not firm_canon or firm_group(form_firm) == firm_group(firm_canon) or not form_firm:
-                        candidates.append((idx, form_row))
-        for idx, form_row in candidates:
-            matched_form_indices.add(idx)
-            if not designer_cur and clean_str(form_row["Designer Name"]):
-                designer_cur = clean_str(form_row["Designer Name"])
-            if not id_num_cur:
-                form_phones = extract_sg_phones(form_row["Designer Number"])
-                if form_phones:
-                    id_num_cur = " / ".join(form_phones)
-        return designer_cur, id_num_cur
 
     rc_rf22_phones: set[str] = set()
     for row in rc_att:
@@ -403,12 +421,6 @@ def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | Non
         id_num = format_phone_full(row["designer_phone"] or row["designer_phone_raw"])
         if not id_num:
             id_num = lookup_designer_phone(firm, designer)
-
-        forced = None
-        for idx, target in spouse_matches.items():
-            if target[0] == "PRE" and target[1] == event_code and target[3] in ho_phones:
-                forced = idx
-        designer, id_num = try_enrich_from_form(ho_phones, firm, designer, id_num, target_idx=forced)
 
         entries.append({
             "event_code": event_code,
@@ -475,11 +487,6 @@ def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | Non
                         if not designer:
                             designer = clean_str(previous["designer"])
 
-            forced = None
-            for idx, target in spouse_matches.items():
-                if target[0] == "RC" and target[1] == event_code and target[3] in ho_phones:
-                    forced = idx
-            designer, id_num = try_enrich_from_form(ho_phones, firm, designer, id_num, target_idx=forced)
             if not id_num:
                 id_num = lookup_designer_phone(firm, designer)
 
@@ -500,35 +507,6 @@ def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | Non
                 "_designer_internal": designer,
             })
 
-    seen_form_keys: set[tuple] = set()
-    for idx, form_row in enumerate(form_raw, 1):
-        if idx in matched_form_indices or idx in spouse_matches:
-            continue
-        ho_phones = extract_sg_phones(form_row["Homeowner Number"])
-        firm = canon_firm(form_row["Interior Design Company"])
-        event_code = map_form_event(form_row["Event Name/Date"], form_row["Timestamp"])
-        ho_num = format_phone_full(form_row["Homeowner Number"], ho_phones)
-        prize = clean_str(form_row["Name of Prize"])
-        dedup_key = (tuple(ho_phones) if ho_phones else (ho_num,), firm, event_code)
-        if dedup_key in seen_form_keys:
-            continue
-        seen_form_keys.add(dedup_key)
-        designer = clean_str(form_row["Designer Name"])
-        id_num = format_phone_full(form_row["Designer Number"])
-        if not id_num:
-            id_num = lookup_designer_phone(firm, designer)
-        entries.append({
-            "event_code": event_code,
-            "event": EVENT_LABELS.get(event_code, event_code),
-            "firm": firm,
-            "id_number": id_num,
-            "homeowner": clean_str(form_row["Homeowner Name"]),
-            "homeowner_number": ho_num,
-            "item_won": prize,
-            "_source": f"form:#{idx}",
-            "_designer_internal": designer,
-        })
-
     order_map = {code: index for index, code in enumerate(EVENT_ORDER)}
     entries.sort(key=lambda entry: (order_map.get(entry["event_code"], 999), entry["firm"].lower(), entry["homeowner"].lower()))
     return [
@@ -539,6 +517,7 @@ def build_rows(pre_csv: str, form_csv: str, sb_get: GetFn, constants: dict | Non
             "homeowner": entry["homeowner"],
             "homeowner_number": entry["homeowner_number"],
             "item_won": entry["item_won"],
+            "prize_value": parse_prize_value(entry["item_won"]),
         }
         for entry in entries
     ]
@@ -568,8 +547,7 @@ def load_all() -> list[dict[str, str]]:
     data_dir = Path(os.environ.get("LUCKY_DRAW_DATA_DIR", DATA_DIR))
     key = os.environ.get("DATA_KEY", "").strip()
     pre = _decrypt_text(data_dir / "pre_renocode.csv.enc.b64.txt", key)
-    form = _decrypt_text(data_dir / "form_responses.csv.enc.b64.txt", key)
     constants = load_constants(data_dir / "designer_constants.json.enc.b64.txt", key)
-    rows = build_rows(pre, form, sb.get, constants)
+    rows = build_rows(pre, sb.get, constants)
     logger.info("built winner rows count=%s", len(rows))
     return rows

@@ -1,7 +1,7 @@
 from tests.conftest import ROWS
 
 
-OTHER = ("Jo Tan", "Brass lamp", "55556666", "South Studio")
+OTHER = ("Jo Tan", "60 grab", "55556666", "South Studio")
 
 
 def test_healthz(client):
@@ -32,6 +32,8 @@ def test_admin_full_list_search_and_event_filter(client):
     assert response.status_code == 200
     assert "Pat Lee" in response.text
     assert "Jo Tan" in response.text
+    assert "Value" in response.text
+    assert "$60" in response.text
     assert "Last updated 25 Nov 2026, 4:47 pm SGT" in response.text
 
     by_event = client.get("/admin?event=RF2 (2 Feb 2026)")
@@ -40,7 +42,7 @@ def test_admin_full_list_search_and_event_filter(client):
 
     by_query = client.get("/admin?q=oak")
     assert "Oak voucher" in by_query.text
-    assert "Brass lamp" not in by_query.text
+    assert "60 grab" not in by_query.text
 
 
 def test_staff_lookup_returns_only_matching_rows(client):
@@ -88,10 +90,10 @@ def test_search_on_results_stays_inside_the_matched_rows(client):
     client.post("/lookup", data={"phone": "11112222"}, follow_redirects=True)
     narrowed = client.get("/results?q=voucher")
     assert "Oak voucher" in narrowed.text
-    assert "Brass lamp" not in narrowed.text
+    assert "60 grab" not in narrowed.text
     missed = client.get("/results?q=brass")
     assert "No matching wins in this list." in missed.text
-    assert "Brass lamp" not in missed.text
+    assert "60 grab" not in missed.text
 
 
 def test_rate_limit_uses_rightmost_forwarded_for(client):

@@ -1,5 +1,6 @@
 import json
 
+from app.fields import FIELD_KEYS
 from app.refresh import (
     build_rows,
     canon_firm,
@@ -7,12 +8,11 @@ from app.refresh import (
     load_constants,
     map_form_event,
     normalize_constants,
+    parse_prize_value,
 )
 from app.sb import get as sb_get
 
 PRE_HEADER = "entry_id,event_code,firm,firm_raw,designer,designer_phone,designer_phone_raw,homeowner_name,homeowner_phone,homeowner_phone_raw,prize"
-FORM_HEADER = "Timestamp,Event Name/Date,Homeowner Name,Homeowner Number,Interior Design Company,Designer Name,Designer Number,Name of Prize"
-
 CONSTANTS = {
     "VERIFIED_TYPO_CANONICAL": {"2JS|kelly": "31112222"},
     "WHATSAPP_KNOWN_NUMBERS": {"Elysian Design|ned": "34445556"},
@@ -125,20 +125,13 @@ def _tables():
     return fake
 
 
-def _sources():
-    pre = "\n".join([
+def _pre():
+    return "\n".join([
         PRE_HEADER,
         "p1,RF9,ciseern,,Avery Quek,31234567,,Alex Tan,61234567,,Hamper",
         "p2,RF22,supreme,,Lee,32324567,,Jo Tan,63434567,,Lamp",
+        "p3,RF32,supreme,,Tamie,32324567,,Mui Koh,38168168,,80 FP",
     ])
-    form = "\n".join([
-        FORM_HEADER,
-        "01/01/2026,RF9,Alex Tan,61234567,Ciseern,Avery Quek,31234567,Hamper",
-        "02/01/2026,RF32,Kim Ong,64564567,Sora,Pat,35674567,Fan",
-        "02/01/2026,RF32,Kim Ong,64564567,Sora,Pat,35674567,Fan",
-        "18/10/2025 09:00,idlah,Old One,36786781,Brick,Sam,37896781,Mug",
-    ])
-    return pre, form
 
 
 def test_firm_and_form_event_rules():
@@ -152,16 +145,16 @@ def test_firm_and_form_event_rules():
 
 
 def test_build_rows_matches_original_rules():
-    pre, form = _sources()
-    rows = build_rows(pre, form, _tables(), CONSTANTS)
+    rows = build_rows(_pre(), _tables(), CONSTANTS)
     assert rows == [
         {
             "event": "RF32 (14–15 Nov 2026)",
-            "id_firm": "Sora Studios",
-            "id_number": "35674567",
-            "homeowner": "Kim Ong",
-            "homeowner_number": "64564567",
-            "item_won": "Fan",
+            "id_firm": "Supreme Houzz",
+            "id_number": "32324567",
+            "homeowner": "Mui Koh",
+            "homeowner_number": "38168168",
+            "item_won": "80 FP",
+            "prize_value": "$80",
         },
         {
             "event": "RF25 (14–16 Aug 2026)",
@@ -170,6 +163,7 @@ def test_build_rows_matches_original_rules():
             "homeowner": "Tiffany Lim",
             "homeowner_number": "30120121",
             "item_won": "",
+            "prize_value": "",
         },
         {
             "event": "RF25 (14–16 Aug 2026)",
@@ -178,6 +172,7 @@ def test_build_rows_matches_original_rules():
             "homeowner": "Ned Ho",
             "homeowner_number": "30250252",
             "item_won": "Book",
+            "prize_value": "",
         },
         {
             "event": "RF25 (14–16 Aug 2026)",
@@ -186,6 +181,7 @@ def test_build_rows_matches_original_rules():
             "homeowner": "Rin Ho",
             "homeowner_number": "30150151",
             "item_won": "Voucher",
+            "prize_value": "",
         },
         {
             "event": "RF23 (11–12 Jul 2026)",
@@ -194,6 +190,7 @@ def test_build_rows_matches_original_rules():
             "homeowner": "Backup Person",
             "homeowner_number": "30160161",
             "item_won": "Mug",
+            "prize_value": "",
         },
         {
             "event": "RF22 (27–28 Jun 2026)",
@@ -202,6 +199,7 @@ def test_build_rows_matches_original_rules():
             "homeowner": "Jo Tan",
             "homeowner_number": "63434567",
             "item_won": "Lamp",
+            "prize_value": "",
         },
         {
             "event": "RF10 (1–2 Nov 2025)",
@@ -210,6 +208,7 @@ def test_build_rows_matches_original_rules():
             "homeowner": "Sam Lee",
             "homeowner_number": "62342342",
             "item_won": "Voucher",
+            "prize_value": "",
         },
         {
             "event": "RF9 (25–26 Oct 2025)",
@@ -218,49 +217,64 @@ def test_build_rows_matches_original_rules():
             "homeowner": "Alex Tan",
             "homeowner_number": "61234567",
             "item_won": "Hamper",
-        },
-        {
-            "event": "Unspecified Event",
-            "id_firm": "Brick & Deco",
-            "id_number": "37896781",
-            "homeowner": "Old One",
-            "homeowner_number": "36786781",
-            "item_won": "Mug",
+            "prize_value": "",
         },
     ]
-    assert all(set(row) == {"event", "id_firm", "id_number", "homeowner", "homeowner_number", "item_won"} for row in rows)
-    assert not any(row["homeowner"] in {"Aaishah Test", "Clara (RF testing)", "Lynn Chiam", "Empty Slot"} for row in rows)
+    assert all(set(row) == set(FIELD_KEYS) for row in rows)
+    assert not any(row["homeowner"] in {"Aaishah Test", "Clara (RF testing)", "Lynn Chiam", "Empty Slot", "Kim Ong", "Old One"} for row in rows)
     assert sum(1 for row in rows if row["homeowner"] == "Jo Tan") == 1
-    assert sum(1 for row in rows if row["homeowner"] == "Kim Ong") == 1
 
 
-def test_spouse_match_uses_the_pre_row_once():
+def test_parse_prize_value_from_name_only():
+    assert parse_prize_value("$40 Grab voucher") == "$40"
+    assert parse_prize_value("40$ FairPrice Voucher") == "$40"
+    assert parse_prize_value("60 grab") == "$60"
+    assert parse_prize_value("Grab 60") == "$60"
+    assert parse_prize_value("Grab voucher $80") == "$80"
+    assert parse_prize_value("IKEA100") == "$100"
+    assert parse_prize_value("FP80") == "$80"
+    assert parse_prize_value("Fp40") == "$40"
+    assert parse_prize_value("GRAB40") == "$40"
+    assert parse_prize_value("100 ikea") == "$100"
+    assert parse_prize_value("80 FP") == "$80"
+    assert parse_prize_value("S$50") == "$50"
+    assert parse_prize_value("SGD 100") == "$100"
+    assert parse_prize_value("NTUC $300") == "$300"
+    assert parse_prize_value("250") == "$250"
+    assert parse_prize_value("Grab Voucher") == ""
+    assert parse_prize_value("ntuc voucher") == ""
+    assert parse_prize_value("iPhone 17") == ""
+    assert parse_prize_value("iPhone Duo") == ""
+    assert parse_prize_value("Dyson car vacuum") == ""
+    assert parse_prize_value("Dyson Supersonic") == ""
+    assert parse_prize_value("Mystery gift box 1") == ""
+    assert parse_prize_value("Fairprice voucher") == ""
+    assert parse_prize_value("-") == ""
+    assert parse_prize_value("") == ""
+    assert parse_prize_value(None) == ""
+
+
+def test_form_csv_is_not_a_source():
     pre = "\n".join([
         PRE_HEADER,
         "p9,RF9,empyrean,,,,,Firdaus,61230000,,Card",
     ])
-    form = "\n".join([
-        FORM_HEADER,
-        "01/02/2026,RF9,Hanis,61230000,Empyrean,Ann,33330000,Card",
-    ])
-    constants = {
-        "FORM_SPOUSE_MATCH_TO_EXISTING": {"1": ["PRE", "RF9", "Empyrean", "61230000"]},
-    }
 
     def fake(path, rng=None):
         if path.startswith("events"):
             return []
         return [] if rng else []
 
-    rows = build_rows(pre, form, fake, constants)
+    rows = build_rows(pre, fake, {"FORM_SPOUSE_MATCH_TO_EXISTING": {"1": ["PRE", "RF9", "Empyrean", "61230000"]}})
     assert rows == [
         {
             "event": "RF9 (25–26 Oct 2025)",
             "id_firm": "Empyrean",
-            "id_number": "33330000",
+            "id_number": "",
             "homeowner": "Firdaus",
             "homeowner_number": "61230000",
             "item_won": "Card",
+            "prize_value": "",
         }
     ]
 

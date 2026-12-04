@@ -24,6 +24,7 @@ ROWS = [
         "homeowner": "Pat Lee",
         "homeowner_number": "33334444",
         "item_won": "Oak voucher",
+        "prize_value": "",
     },
     {
         "event": "RF2 (2 Feb 2026)",
@@ -31,7 +32,8 @@ ROWS = [
         "id_number": "55556666",
         "homeowner": "Jo Tan",
         "homeowner_number": "77778888",
-        "item_won": "Brass lamp",
+        "item_won": "60 grab",
+        "prize_value": "$60",
     },
 ]
 

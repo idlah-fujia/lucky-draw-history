@@ -2,13 +2,12 @@
 
 Phone lookup for Reno Fiesta and IDLah lucky draw wins. Staff enter a homeowner or designer number and see only that number’s rows. Admins sign in and see the full list.
 
-Winner history is built in memory from three sources:
+Winner history is built in memory from two sources:
 
 - `data/pre_renocode.csv.enc.b64.txt` — winners from before Renocode
 - Supabase REST (`events`, `attendees`, `attendees_rf23_draft_backup`, `audit_log`), read with GET only
-- `data/form_responses.csv.enc.b64.txt` — Google Form responses
 
-The service pulls Supabase when it starts and again every 10 minutes. A failed pull keeps the last good list. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
+A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The service pulls Supabase when it starts and again at 8pm SGT on event days and the day after. A failed pull keeps the last good list. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
 
 ## Run locally
 
@@ -29,7 +28,6 @@ The app still starts if those variables are missing. Admin sign-in stays closed 
 The encrypted history files are not in this repository yet. Add them before you expect past winners:
 
 - `data/pre_renocode.csv.enc.b64.txt`
-- `data/form_responses.csv.enc.b64.txt`
 - `data/designer_constants.json.enc.b64.txt`
 
 With Supabase credentials set, live Renocode rows still load. Without those credentials and without the files, a lookup reports that the number has no records.
@@ -42,7 +40,7 @@ With Supabase credentials set, live Renocode rows still load. Without those cred
 DATA_KEY="base64-32-byte-key" python tools/encrypt_file.py plain.csv data/pre_renocode.csv.enc.b64.txt
 ```
 
-Designer constants use the same format. The JSON object has `VERIFIED_TYPO_CANONICAL` and `WHATSAPP_KNOWN_NUMBERS` (keys are `Firm|designer name`) and `FORM_SPOUSE_MATCH_TO_EXISTING` (form row number to source, event code, firm, and phone). Until that file is added, the maps are empty.
+Designer constants use the same format. The JSON object has `VERIFIED_TYPO_CANONICAL` and `WHATSAPP_KNOWN_NUMBERS` (keys are `Firm|designer name`). Until that file is added, the maps are empty.
 
 ## Tests
 
