@@ -17,6 +17,7 @@ from app.phones import normalize_phone, phone_tokens
 from app.ratelimit import client_ip, login_limiter, lookup_limiter
 from app.session import (
     PHONE_COOKIE,
+    PHONE_MAX_AGE,
     SESSION_COOKIE,
     admin_token_ok,
     issue_admin_token,
@@ -72,11 +73,15 @@ def _secure(request: Request) -> bool:
     return proto.split(",")[0].strip().lower() == "https"
 
 
-def _set_cookie(response, request: Request, name: str, value: str) -> None:
+def _set_cookie(response, request: Request, name: str, value: str, max_age: int | None = None) -> None:
+    # Admin sessions stay 12 hours. The lookup cookie is short-lived so a later
+    # visit (or a browser restoring /results) does not reopen the last number.
+    if max_age is None:
+        max_age = 12 * 60 * 60
     response.set_cookie(
         name,
         value,
-        max_age=12 * 60 * 60,
+        max_age=max_age,
         httponly=True,
         secure=_secure(request),
         samesite="lax",
@@ -168,7 +173,10 @@ def robots():
 
 @app.get("/", response_class=HTMLResponse)
 def lookup_form(request: Request, error: str = ""):
-    return _render(request, "lookup.html", title="Lucky Draw History", error=error)
+    # Always show the blank form on the bare site, even if a lookup cookie is still set.
+    response = _render(request, "lookup.html", title="Lucky Draw History", error=error)
+    _clear_cookie(response, request, PHONE_COOKIE)
+    return response
 
 
 @app.post("/lookup")
@@ -181,7 +189,7 @@ def lookup(request: Request, phone: str = Form("")):
     if _is_homeowner_only(number):
         return _render(request, "lookup.html", status_code=403, title="Sealed records", error=SEALED, phone="")
     response = RedirectResponse("/results", status_code=303)
-    _set_cookie(response, request, PHONE_COOKIE, issue_phone_token(number))
+    _set_cookie(response, request, PHONE_COOKIE, issue_phone_token(number), max_age=PHONE_MAX_AGE)
     return response
 
 

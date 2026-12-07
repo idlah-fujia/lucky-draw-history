@@ -142,3 +142,33 @@ def test_refresh_keeps_last_good_rows(client, monkeypatch):
 
 def test_rows_constant_is_used():
     assert len(ROWS) == 2
+
+
+def test_home_is_never_redirected_to_results(client):
+    page = client.get("/", follow_redirects=False)
+    assert page.status_code == 200
+    assert "Enter an 8-digit" in page.text or "8-digit number" in page.text or 'name="phone"' in page.text
+    assert "Oak voucher" not in page.text
+    assert page.headers.get("location") is None
+
+
+def test_home_shows_blank_form_and_clears_lookup_cookie(client):
+    started = client.post("/lookup", data={"phone": "11112222"}, follow_redirects=False)
+    assert started.status_code == 303
+    assert started.headers["location"] == "/results"
+    assert "ldh_phone" in started.cookies or "ldh_phone" in client.cookies
+
+    results = client.get("/results", follow_redirects=False)
+    assert results.status_code == 200
+    assert "Oak voucher" in results.text
+
+    home = client.get("/", follow_redirects=False)
+    assert home.status_code == 200
+    assert "Oak voucher" not in home.text
+    assert 'name="phone"' in home.text
+    # Cookie is cleared so a later restore of /results also goes back to the form.
+    leftover = client.cookies.get("ldh_phone")
+    assert leftover in (None, "")
+    again = client.get("/results", follow_redirects=False)
+    assert again.status_code == 303
+    assert again.headers["location"] == "/"

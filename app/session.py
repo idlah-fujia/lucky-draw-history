@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 SESSION_COOKIE = "ldh_session"
 PHONE_COOKIE = "ldh_phone"
 MAX_AGE = 12 * 60 * 60
+PHONE_MAX_AGE = 5 * 60
 
 _ephemeral = ""
 
@@ -81,7 +82,7 @@ def admin_token_ok(token: str | None) -> bool:
 
 
 def issue_phone_token(number: str) -> str:
-    body = f"phone:{number}:{int(time.time()) + MAX_AGE}".encode("ascii")
+    body = f"phone:{number}:{int(time.time()) + PHONE_MAX_AGE}".encode("ascii")
     return _sign(body)
 
 
