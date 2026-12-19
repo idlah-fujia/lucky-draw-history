@@ -1,4 +1,15 @@
+import pytest
+
 from tests.conftest import ROWS
+
+
+def sign_in(client):
+    response = client.post("/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    assert response.status_code == 303
+    return response
+
+
+BROWSER = {"Accept": "text/html,application/xhtml+xml"}
 
 
 OTHER = ("Jo Tan", "60 grab", "55556666", "South Studio")
@@ -11,10 +22,10 @@ def test_healthz(client):
 
 
 def test_admin_requires_login(client):
-    response = client.get("/admin", follow_redirects=False)
+    response = client.get("/admin", headers=BROWSER, follow_redirects=False)
     assert response.status_code == 303
-    assert response.headers["location"] == "/admin/login"
-    page = client.get("/admin", follow_redirects=True)
+    assert response.headers["location"].startswith("/login")
+    page = client.get("/admin", headers=BROWSER, follow_redirects=True)
     assert "Pat Lee" not in page.text
     assert "Oak voucher" not in page.text
     assert "Sign in" in page.text
@@ -28,7 +39,9 @@ def test_admin_rejects_bad_password(client):
 
 
 def test_admin_full_list_search_and_event_filter(client):
-    response = client.post("/admin/login", data={"password": "test-admin-password"}, follow_redirects=True)
+    response = client.post("/admin/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    assert response.status_code == 303
+    response = client.get("/admin")
     assert response.status_code == 200
     assert "Pat Lee" in response.text
     assert "Jo Tan" in response.text
@@ -48,7 +61,8 @@ def test_admin_full_list_search_and_event_filter(client):
 
 
 def test_staff_lookup_returns_only_matching_rows(client):
-    response = client.post("/lookup", data={"phone": "+65 3333 4444"}, follow_redirects=True)
+    sign_in(client)
+    response = client.post("/lookup", data={"phone": "+65 1111 2222"}, follow_redirects=True)
     assert response.status_code == 200
     assert "Oak voucher" in response.text
     assert "Pat Lee" in response.text
@@ -57,7 +71,8 @@ def test_staff_lookup_returns_only_matching_rows(client):
 
 
 def test_number_normalisation(client):
-    for typed in ("3333 4444", "3333-4444", "+65 3333 4444", "65 33334444"):
+    sign_in(client)
+    for typed in ("1111 2222", "1111-2222", "+65 1111 2222", "65 11112222"):
         lookup_reset = client
         response = lookup_reset.post("/lookup", data={"phone": typed}, follow_redirects=True)
         assert response.status_code == 200
@@ -66,20 +81,23 @@ def test_number_normalisation(client):
 
 
 def test_no_match_message(client):
+    sign_in(client)
     response = client.post("/lookup", data={"phone": "12121212"}, follow_redirects=True)
-    assert "No lucky draw records found for this number." in response.text
+    assert "No lucky draw records found for this designer number." in response.text
     assert "Pat Lee" not in response.text
     assert "Jo Tan" not in response.text
 
 
 def test_invalid_number_stays_on_the_form(client):
+    sign_in(client)
     response = client.post("/lookup", data={"phone": "1234"}, follow_redirects=False)
     assert response.status_code == 400
     assert "8-digit" in response.text
-    assert "No lucky draw records found for this number." not in response.text
+    assert "No lucky draw records found for this designer number." not in response.text
 
 
 def test_change_number_clears_the_lookup(client):
+    sign_in(client)
     client.post("/lookup", data={"phone": "33334444"}, follow_redirects=True)
     cleared = client.post("/lookup/clear", follow_redirects=False)
     assert cleared.status_code == 303
@@ -89,6 +107,7 @@ def test_change_number_clears_the_lookup(client):
 
 
 def test_search_on_results_stays_inside_the_matched_rows(client):
+    sign_in(client)
     client.post("/lookup", data={"phone": "11112222"}, follow_redirects=True)
     narrowed = client.get("/results?q=voucher")
     assert "Oak voucher" in narrowed.text
@@ -99,6 +118,7 @@ def test_search_on_results_stays_inside_the_matched_rows(client):
 
 
 def test_rate_limit_uses_rightmost_forwarded_for(client):
+    sign_in(client)
     for index in range(10):
         response = client.post(
             "/lookup",
@@ -118,7 +138,7 @@ def test_rate_limit_uses_rightmost_forwarded_for(client):
     assert "Pat Lee" not in blocked.text
     other = client.post(
         "/lookup",
-        data={"phone": "33334444"},
+        data={"phone": "11112222"},
         headers={"X-Forwarded-For": "10.2.2.2, 10.4.4.4"},
         follow_redirects=True,
     )
@@ -145,6 +165,7 @@ def test_rows_constant_is_used():
 
 
 def test_home_is_never_redirected_to_results(client):
+    sign_in(client)
     page = client.get("/", follow_redirects=False)
     assert page.status_code == 200
     assert "Enter an 8-digit" in page.text or "8-digit number" in page.text or 'name="phone"' in page.text
@@ -153,6 +174,7 @@ def test_home_is_never_redirected_to_results(client):
 
 
 def test_home_shows_blank_form_and_clears_lookup_cookie(client):
+    sign_in(client)
     started = client.post("/lookup", data={"phone": "11112222"}, follow_redirects=False)
     assert started.status_code == 303
     assert started.headers["location"] == "/results"

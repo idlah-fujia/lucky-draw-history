@@ -60,20 +60,38 @@ def _unsign(token: str) -> bytes | None:
         return None
 
 
+def _password_fingerprint() -> str:
+    """Binds a session to the current password, so changing the password signs everyone out."""
+    material = "ldh-session:" + configured_password()
+    return hmac.new(signing_secret().encode("utf-8"), material.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def configured_password() -> str:
+    """ADMIN_PASSWORD, or APP_PASSWORD if ADMIN_PASSWORD is not set. Empty means sign-in is impossible."""
+    primary = os.environ.get("ADMIN_PASSWORD", "").strip()
+    if primary:
+        return primary
+    return os.environ.get("APP_PASSWORD", "").strip()
+
+
 def issue_admin_token() -> str:
-    body = f"admin:{int(time.time()) + MAX_AGE}".encode("ascii")
+    body = f"admin:{int(time.time()) + MAX_AGE}:{_password_fingerprint()}".encode("ascii")
     return _sign(body)
 
 
 def admin_token_ok(token: str | None) -> bool:
+    if not configured_password():
+        return False
     raw = _unsign(token or "")
     if raw is None:
         return False
     try:
-        role, expiry = raw.decode("ascii").split(":", 1)
+        role, expiry, fingerprint = raw.decode("ascii").split(":", 2)
     except ValueError:
         return False
     if role != "admin":
+        return False
+    if not hmac.compare_digest(fingerprint, _password_fingerprint()):
         return False
     try:
         return int(expiry) >= int(time.time())

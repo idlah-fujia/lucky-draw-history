@@ -10,5 +10,8 @@
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button type="submit">Show wins</button>
   </form>
+  <form method="post" action="/logout" class="stack">
+    <button type="submit" class="secondary">Log out</button>
+  </form>
 </section>
 {% endblock %}
