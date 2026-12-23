@@ -9,9 +9,11 @@
     </div>
     <div class="actions">
       <form method="post" action="/admin/refresh">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit">Refresh now</button>
       </form>
       <form method="post" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="secondary">Log out</button>
       </form>
     </div>

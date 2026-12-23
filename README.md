@@ -23,7 +23,7 @@ export SUPABASE_SERVICE_ROLE_KEY="service-role-key"
 uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-43123}"
 ```
 
-The app still starts if those variables are missing. Admin sign-in stays closed without `ADMIN_PASSWORD`. Designer phone maps stay empty until `data/designer_constants.json.enc.b64.txt` can be decrypted. Health check: `GET /healthz`.
+The app still starts if those variables are missing. Admin sign-in stays closed without `ADMIN_PASSWORD`. Optional `VIEWER_PASSWORD` lets lookup staff sign in without admin pages. Designer phone maps stay empty until `data/designer_constants.json.enc.b64.txt` can be decrypted. Health check: `GET /healthz`.
 
 The encrypted history files are not in this repository yet. Add them before you expect past winners:
 
@@ -55,10 +55,16 @@ pytest
 | Variable | Purpose |
 | --- | --- |
 | `ADMIN_PASSWORD` | Admin sign-in |
+| `VIEWER_PASSWORD` | Optional lookup-only sign-in |
 | `SESSION_SECRET` | Signs the session and lookup cookies |
 | `DATA_KEY` | Decrypts the CSV and constants files |
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Read-only use inside the app (GET only) |
+| `PRE_RENOCODE_CSV_ENC` | Optional encrypted CSV payload; file is used when unset |
+| `DESIGNER_CONSTANTS_ENC` | Optional encrypted constants payload; file is used when unset |
+| `TRUST_CF_CONNECTING_IP` | Leave unset until Cloudflare is the only path to the origin |
+
+See `docs/SECURITY_REMEDIATION.md` for the remaining manual steps.
 
 Build command: `pip install -r requirements.txt`
 

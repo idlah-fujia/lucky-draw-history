@@ -1,11 +1,13 @@
 import json
 
 from app.fields import FIELD_KEYS
+from app.crypto_util import encrypt_bytes
 from app.refresh import (
     build_rows,
     canon_firm,
     fetch_all_sb,
     load_constants,
+    load_pre_csv,
     map_form_event,
     normalize_constants,
     parse_prize_value,
@@ -290,6 +292,29 @@ def test_form_csv_is_not_a_source():
 
 def test_constants_default_empty_when_file_missing(tmp_path):
     assert load_constants(tmp_path / "missing.json.enc.b64.txt", "") == normalize_constants({})
+
+
+def test_encrypted_env_overrides_fall_back_to_files(tmp_path, monkeypatch):
+    import base64
+    import os
+
+    key = base64.b64encode(os.urandom(32)).decode("ascii")
+    file_csv = tmp_path / "pre_renocode.csv.enc.b64.txt"
+    file_csv.write_text(encrypt_bytes(b"from-file", key), encoding="utf-8")
+    monkeypatch.delenv("PRE_RENOCODE_CSV_ENC", raising=False)
+    assert load_pre_csv(tmp_path, key) == "from-file"
+
+    monkeypatch.setenv("PRE_RENOCODE_CSV_ENC", encrypt_bytes(b"from-env", key))
+    assert load_pre_csv(tmp_path, key) == "from-env"
+
+    constants_path = tmp_path / "designer_constants.json.enc.b64.txt"
+    constants_path.write_text(encrypt_bytes(b'{"VERIFIED_TYPO_CANONICAL":{}}', key), encoding="utf-8")
+    monkeypatch.setenv(
+        "DESIGNER_CONSTANTS_ENC",
+        encrypt_bytes(b'{"WHATSAPP_KNOWN_NUMBERS":{"Elysian Design|ned":"34445556"}}', key),
+    )
+    loaded = load_constants(constants_path, key)
+    assert loaded["WHATSAPP_KNOWN_NUMBERS"][("Elysian Design", "ned")] == "34445556"
 
 
 def test_fetch_all_pages_until_a_short_batch():

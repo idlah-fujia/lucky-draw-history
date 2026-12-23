@@ -9,3 +9,15 @@ __pycache__/
 designer_constants.json
 *.csv
 .DS_Store
+
+# Cookie jars and local session dumps. Never commit these.
+cj
+cj2
+cookies.txt
+cookie.txt
+*.cookies
+*.cookie
+.cookies
+cookiejar
+*.cookiejar
+*cookiejar*
