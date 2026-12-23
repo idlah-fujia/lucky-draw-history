@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
-import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -16,6 +13,15 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app.audit import log_access
+from app.csrf import (
+    CSRF_COOKIE,
+    csrf_tokens_match,
+    fetch_site_allowed,
+    new_csrf_token,
+    origin_allowed,
+    request_is_https,
+)
 from app.fields import FIELDS
 from app.phones import normalize_phone, phone_tokens
 from app.ratelimit import client_ip, login_limiter, lookup_limiter
@@ -23,12 +29,13 @@ from app.session import (
     PHONE_COOKIE,
     PHONE_MAX_AGE,
     SESSION_COOKIE,
-    admin_token_ok,
     configured_password,
-    issue_admin_token,
+    configured_viewer_password,
     issue_phone_token,
+    issue_session_token,
     passwords_match,
     read_phone_token,
+    session_role,
 )
 from app.store import format_sgt, store
 
@@ -46,12 +53,16 @@ BAD_PASSWORD = "That password is not correct."
 NOT_CONFIGURED = "Sign-in is not set up on the server yet. Ask the administrator to set the admin password."
 LOADING = "Winner history is still loading. Try again in a moment."
 UNAVAILABLE = "Winner history is unavailable right now. Try again shortly."
+ADMIN_ONLY = "This page is for administrators."
+CSRF_FAILED = "This form expired or was sent from another site. Reload the page and try again."
 
 # Reachable without signing in. None of these return winner data.
 PUBLIC_PATHS = {"/login", "/admin/login", "/healthz", "/robots.txt", "/favicon.ico"}
 # Built-in API docs stay switched off and answer 404 like any unknown path.
 DOCS_PATHS = {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
 LOGIN_PATHS = {"/login", "/admin/login"}
+ADMIN_PATHS = {"/admin", "/admin/", "/admin/refresh"}
+STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 @asynccontextmanager
@@ -70,8 +81,7 @@ app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 
 def _secure(request: Request) -> bool:
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-    return proto.split(",")[0].strip().lower() == "https"
+    return request_is_https(request)
 
 
 def _set_cookie(response, request: Request, name: str, value: str, max_age: int | None = None) -> None:
@@ -94,35 +104,38 @@ def _clear_cookie(response, request: Request, name: str) -> None:
     response.delete_cookie(name, path="/", httponly=True, secure=_secure(request), samesite="lax")
 
 
+def _csrf_token(request: Request) -> str:
+    existing = getattr(request.state, "csrf_token", "") or request.cookies.get(CSRF_COOKIE, "")
+    if existing:
+        request.state.csrf_token = existing
+        return existing
+    token = new_csrf_token()
+    request.state.csrf_token = token
+    request.state.csrf_set = True
+    return token
+
+
 def _render(request: Request, name: str, status_code: int = 200, **context):
     context.setdefault("title", "Lucky Draw History")
+    context.setdefault("csrf_token", _csrf_token(request))
+    context.setdefault("role", _request_role(request) or "")
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
-def _basic_auth_ok(request: Request) -> bool:
-    header = request.headers.get("authorization", "")
-    scheme, _, encoded = header.partition(" ")
-    if scheme.lower() != "basic" or not encoded.strip():
-        return False
-    try:
-        decoded = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
-    except (binascii.Error, ValueError, UnicodeDecodeError):
-        return False
-    username, sep, password = decoded.partition(":")
-    if not sep:
-        return False
-    expected_user = os.environ.get("ADMIN_USERNAME", "").strip()
-    user_ok = True if not expected_user else hmac.compare_digest(username.encode("utf-8"), expected_user.encode("utf-8"))
-    pass_ok = passwords_match(password, configured_password())
-    return user_ok and pass_ok
+def _request_role(request: Request) -> str | None:
+    cached = getattr(request.state, "role", None)
+    if cached is not None:
+        return cached or None
+    if not configured_password():
+        request.state.role = ""
+        return None
+    role = session_role(request.cookies.get(SESSION_COOKIE))
+    request.state.role = role or ""
+    return role
 
 
 def _is_signed_in(request: Request) -> bool:
-    if not configured_password():
-        return False
-    if admin_token_ok(request.cookies.get(SESSION_COOKIE)):
-        return True
-    return _basic_auth_ok(request)
+    return _request_role(request) in ("admin", "viewer")
 
 
 def _wants_html_page(request: Request) -> bool:
@@ -136,7 +149,13 @@ def _is_public(path: str) -> bool:
     return path in PUBLIC_PATHS or path == "/static" or path.startswith("/static/")
 
 
-def _harden(response: Response) -> Response:
+def _is_admin_path(path: str) -> bool:
+    if path in LOGIN_PATHS or path == "/admin/logout":
+        return False
+    return path in ADMIN_PATHS or path.startswith("/admin/")
+
+
+def _harden(response: Response, request: Request | None = None) -> Response:
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
@@ -146,28 +165,98 @@ def _harden(response: Response) -> Response:
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    if request is not None and _secure(request):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request is not None and getattr(request.state, "csrf_set", False):
+        token = getattr(request.state, "csrf_token", "")
+        if token:
+            response.set_cookie(
+                CSRF_COOKIE,
+                token,
+                httponly=True,
+                secure=_secure(request),
+                samesite="lax",
+                path="/",
+            )
     return response
+
+
+def _finish(request: Request, response: Response) -> Response:
+    hardened = _harden(response, request)
+    log_access(request, hardened.status_code, _request_role(request) or "anonymous")
+    return hardened
+
+
+def _csrf_origin_rejected(request: Request) -> Response | None:
+    # Do not read the body here. FastAPI's BaseHTTPMiddleware would hide the
+    # form from the route handler if this middleware consumed it.
+    if request.method not in STATE_CHANGING:
+        return None
+    if not fetch_site_allowed(request) or not origin_allowed(request):
+        return _csrf_failure_response(request)
+    return None
+
+
+def _csrf_token_rejected(request: Request, csrf_token: str) -> Response | None:
+    cookie = request.cookies.get(CSRF_COOKIE, "")
+    given = csrf_token or request.headers.get("x-csrf-token", "")
+    if not csrf_tokens_match(given, cookie):
+        return _csrf_failure_response(request)
+    return None
+
+
+def _csrf_failure_response(request: Request) -> Response:
+    if _wants_html_page(request) or "text/html" in request.headers.get("accept", ""):
+        return _render(
+            request,
+            "message.html",
+            status_code=403,
+            title="Forbidden",
+            heading="Could not submit",
+            message=CSRF_FAILED,
+        )
+    return JSONResponse({"detail": "CSRF check failed"}, status_code=403)
+
+
+def _admin_forbidden(request: Request) -> Response:
+    if _wants_html_page(request):
+        return _render(
+            request,
+            "message.html",
+            status_code=403,
+            title="Forbidden",
+            heading="Administrators only",
+            message=ADMIN_ONLY,
+        )
+    return JSONResponse({"detail": "Administrators only"}, status_code=403)
 
 
 @app.middleware("http")
 async def require_sign_in(request: Request, call_next):
     # Runs before routing, so no handler, static file, or error page can send data first.
     path = request.scope.get("path", request.url.path)
+    _csrf_token(request)
     if path in DOCS_PATHS:
-        return _harden(PlainTextResponse("Not found", status_code=404))
-    if _is_public(path) or _is_signed_in(request):
+        return _finish(request, PlainTextResponse("Not found", status_code=404))
+    signed_in = _is_signed_in(request)
+    if _is_public(path) or signed_in:
+        if signed_in and _request_role(request) == "viewer" and _is_admin_path(path):
+            return _finish(request, _admin_forbidden(request))
+        rejected = _csrf_origin_rejected(request)
+        if rejected is not None:
+            return _finish(request, rejected)
         response = await call_next(request)
-        return _harden(response)
+        return _finish(request, response)
     if not configured_password():
         if _wants_html_page(request):
-            return _harden(RedirectResponse("/login", status_code=303))
-        return _harden(JSONResponse({"detail": "Sign-in is not configured"}, status_code=503))
+            return _finish(request, RedirectResponse("/login", status_code=303))
+        return _finish(request, JSONResponse({"detail": "Sign-in is not configured"}, status_code=503))
     if _wants_html_page(request):
         target = "/login"
         if path not in ("/", "") and request.method == "GET":
             target = "/login?next=" + quote(path, safe="/")
-        return _harden(RedirectResponse(target, status_code=303))
-    return _harden(JSONResponse({"detail": "Unauthorized"}, status_code=401, headers={"WWW-Authenticate": 'Basic realm="Lucky Draw History"'}))
+        return _finish(request, RedirectResponse(target, status_code=303))
+    return _finish(request, JSONResponse({"detail": "Unauthorized"}, status_code=401))
 
 
 def _safe_next(value: str) -> str:
@@ -229,6 +318,16 @@ def _is_homeowner_only(number: str) -> bool:
     return homeowner and not designer
 
 
+def _login_role(password: str) -> str | None:
+    admin_password = configured_password()
+    if passwords_match(password, admin_password):
+        return "admin"
+    viewer_password = configured_viewer_password()
+    if viewer_password and passwords_match(password, viewer_password):
+        return "viewer"
+    return None
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
@@ -255,22 +354,33 @@ def login_form(request: Request, next: str = ""):
 
 @app.post("/login")
 @app.post("/admin/login")
-def login(request: Request, password: str = Form(""), next: str = Form("")):
+def login(request: Request, password: str = Form(""), next: str = Form(""), csrf_token: str = Form("")):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
     if not login_limiter.allow(client_ip(request)):
         return _render(request, "login.html", status_code=429, title="Sign in \u00b7 Lucky Draw History", error=LOGIN_LIMIT, next=next)
     expected = configured_password()
     if not expected:
         return _render(request, "login.html", status_code=503, title="Sign in \u00b7 Lucky Draw History", error=NOT_CONFIGURED, next=next)
-    if not passwords_match(password, expected):
+    role = _login_role(password)
+    if role is None:
         return _render(request, "login.html", status_code=401, title="Sign in \u00b7 Lucky Draw History", error=BAD_PASSWORD, next=next)
-    response = RedirectResponse(_safe_next(next), status_code=303)
-    _set_cookie(response, request, SESSION_COOKIE, issue_admin_token())
+    destination = _safe_next(next)
+    if role == "viewer" and _is_admin_path(destination):
+        destination = "/"
+    response = RedirectResponse(destination, status_code=303)
+    _set_cookie(response, request, SESSION_COOKIE, issue_session_token(role))
+    request.state.role = role
     return response
 
 
 @app.post("/logout")
 @app.post("/admin/logout")
-def logout(request: Request):
+def logout(request: Request, csrf_token: str = Form("")):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
     response = RedirectResponse("/login", status_code=303)
     _clear_cookie(response, request, SESSION_COOKIE)
     _clear_cookie(response, request, PHONE_COOKIE)
@@ -286,7 +396,10 @@ def lookup_form(request: Request, error: str = ""):
 
 
 @app.post("/lookup")
-def lookup(request: Request, phone: str = Form("")):
+def lookup(request: Request, phone: str = Form(""), csrf_token: str = Form("")):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
     if not lookup_limiter.allow(client_ip(request)):
         return _render(request, "message.html", status_code=429, title="Slow down", heading="Slow down", message=LOOKUP_LIMIT)
     number = normalize_phone(phone)
@@ -300,7 +413,10 @@ def lookup(request: Request, phone: str = Form("")):
 
 
 @app.post("/lookup/clear")
-def clear_lookup(request: Request):
+def clear_lookup(request: Request, csrf_token: str = Form("")):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
     response = RedirectResponse("/", status_code=303)
     _clear_cookie(response, request, PHONE_COOKIE)
     return response
@@ -356,7 +472,10 @@ def admin(request: Request, q: str = "", event: str = ""):
 
 
 @app.post("/admin/refresh")
-def admin_refresh(request: Request):
+def admin_refresh(request: Request, csrf_token: str = Form("")):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
     store.refresh()
     return RedirectResponse("/admin", status_code=303)
 
@@ -364,23 +483,23 @@ def admin_refresh(request: Request):
 @app.exception_handler(404)
 async def not_found(request: Request, _exc):
     if request.url.path.startswith("/static"):
-        return _harden(PlainTextResponse("Not found", status_code=404))
-    return _harden(_render(request, "message.html", status_code=404, title="Not found", heading="Page not found", message="That page is not part of Lucky Draw History."))
+        return PlainTextResponse("Not found", status_code=404)
+    return _render(request, "message.html", status_code=404, title="Not found", heading="Page not found", message="That page is not part of Lucky Draw History.")
 
 
 @app.exception_handler(405)
 async def method_not_allowed(request: Request, _exc):
-    return _harden(PlainTextResponse("Method not allowed", status_code=405))
+    return PlainTextResponse("Method not allowed", status_code=405)
 
 
 @app.exception_handler(Exception)
 async def server_error(request: Request, exc: Exception):
     logger.exception("request failed")
-    return _harden(_render(
+    return _render(
         request,
         "message.html",
         status_code=500,
         title="Error",
         heading="Something went wrong",
         message="The page could not be loaded. Try again in a moment.",
-    ))
+    )

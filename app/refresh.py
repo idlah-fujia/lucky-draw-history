@@ -532,13 +532,33 @@ def _decrypt_text(path: Path, key_b64: str) -> str:
     return decrypt_file(path, key_b64).decode("utf-8")
 
 
+def _decrypt_env_or_file(env_name: str, path: Path, key_b64: str) -> str | None:
+    """Prefer an encrypted env payload, then the on-disk encrypted file."""
+    payload = os.environ.get(env_name, "").strip()
+    if payload:
+        if not key_b64:
+            raise CryptoError(f"{env_name} is set but DATA_KEY is not set")
+        from app.crypto_util import decrypt_bytes
+
+        return decrypt_bytes(payload, key_b64).decode("utf-8")
+    if path.exists():
+        return _decrypt_text(path, key_b64)
+    return None
+
+
+def load_pre_csv(data_dir: Path, key_b64: str) -> str:
+    text = _decrypt_env_or_file("PRE_RENOCODE_CSV_ENC", data_dir / "pre_renocode.csv.enc.b64.txt", key_b64)
+    if text is None:
+        raise CryptoError("missing encrypted file pre_renocode.csv.enc.b64.txt")
+    return text
+
+
 def load_constants(path: Path, key_b64: str) -> dict:
-    if not path.exists():
+    text = _decrypt_env_or_file("DESIGNER_CONSTANTS_ENC", path, key_b64)
+    if text is None:
         logger.info("designer constants file missing; using empty maps")
         return normalize_constants({})
-    if not key_b64:
-        raise CryptoError(f"{path.name} is present but DATA_KEY is not set")
-    payload = json.loads(decrypt_file(path, key_b64).decode("utf-8"))
+    payload = json.loads(text)
     if not isinstance(payload, dict):
         raise CryptoError("designer constants must be a JSON object")
     return normalize_constants(payload)
@@ -547,7 +567,7 @@ def load_constants(path: Path, key_b64: str) -> dict:
 def load_all() -> list[dict[str, str]]:
     data_dir = Path(os.environ.get("LUCKY_DRAW_DATA_DIR", DATA_DIR))
     key = os.environ.get("DATA_KEY", "").strip()
-    pre = _decrypt_text(data_dir / "pre_renocode.csv.enc.b64.txt", key)
+    pre = load_pre_csv(data_dir, key)
     constants = load_constants(data_dir / "designer_constants.json.enc.b64.txt", key)
     rows = build_rows(pre, sb.get, constants)
     logger.info("built winner rows count=%s", len(rows))

@@ -60,9 +60,12 @@ def _unsign(token: str) -> bytes | None:
         return None
 
 
-def _password_fingerprint() -> str:
+def _password_fingerprint(role: str = "admin") -> str:
     """Binds a session to the current password, so changing the password signs everyone out."""
-    material = "ldh-session:" + configured_password()
+    if role == "viewer":
+        material = "ldh-session-viewer:" + configured_viewer_password()
+    else:
+        material = "ldh-session:" + configured_password()
     return hmac.new(signing_secret().encode("utf-8"), material.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
 
 
@@ -74,29 +77,52 @@ def configured_password() -> str:
     return os.environ.get("APP_PASSWORD", "").strip()
 
 
-def issue_admin_token() -> str:
-    body = f"admin:{int(time.time()) + MAX_AGE}:{_password_fingerprint()}".encode("ascii")
+def configured_viewer_password() -> str:
+    """Optional VIEWER_PASSWORD. Empty means viewer sign-in is disabled."""
+    return os.environ.get("VIEWER_PASSWORD", "").strip()
+
+
+def issue_session_token(role: str) -> str:
+    if role not in ("admin", "viewer"):
+        raise ValueError("unknown session role")
+    body = f"{role}:{int(time.time()) + MAX_AGE}:{_password_fingerprint(role)}".encode("ascii")
     return _sign(body)
 
 
-def admin_token_ok(token: str | None) -> bool:
+def issue_admin_token() -> str:
+    return issue_session_token("admin")
+
+
+def session_role(token: str | None) -> str | None:
     if not configured_password():
-        return False
+        return None
     raw = _unsign(token or "")
     if raw is None:
-        return False
+        return None
     try:
         role, expiry, fingerprint = raw.decode("ascii").split(":", 2)
     except ValueError:
-        return False
-    if role != "admin":
-        return False
-    if not hmac.compare_digest(fingerprint, _password_fingerprint()):
-        return False
+        return None
+    if role == "admin":
+        expected = _password_fingerprint("admin")
+    elif role == "viewer":
+        if not configured_viewer_password():
+            return None
+        expected = _password_fingerprint("viewer")
+    else:
+        return None
+    if not hmac.compare_digest(fingerprint, expected):
+        return None
     try:
-        return int(expiry) >= int(time.time())
+        if int(expiry) < int(time.time()):
+            return None
     except ValueError:
-        return False
+        return None
+    return role
+
+
+def admin_token_ok(token: str | None) -> bool:
+    return session_role(token) == "admin"
 
 
 def issue_phone_token(number: str) -> str:
