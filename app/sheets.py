@@ -1,10 +1,10 @@
-"""Read-only Google Sheets helper for the Sure-Win Spin spreadsheet.
+"""Google Sheets helper for the Sure-Win Spin spreadsheet.
 
-The spin site writes with a service account and the full spreadsheets scope.
-This module asks only for spreadsheets.readonly and issues GET requests to
-the Sheets values API. Token exchange is the only POST, and it goes to
-Google's OAuth endpoint. Environment variables are read on each call so
-importing the module does not require them.
+History reads still use GET. Claim writes use the full spreadsheets scope
+and may touch only the Claims tab. Entries, Events, and every other tab
+stay read-only in this module. Token exchange is the only auth POST.
+Environment variables are read on each call so importing the module does
+not require them.
 """
 
 from __future__ import annotations
@@ -24,11 +24,14 @@ from cryptography.hazmat.primitives.asymmetric import padding
 logger = logging.getLogger(__name__)
 
 READ_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
+WRITE_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SHEETS_HOST = "sheets.googleapis.com"
+CLAIMS_TAB = "Claims"
 
 _token: str = ""
 _token_exp: float = 0.0
+_token_scope: str = ""
 
 
 class SheetsError(Exception):
@@ -61,14 +64,14 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _sign_jwt(email: str, pem: str) -> str:
+def _sign_jwt(email: str, pem: str, scope: str = READ_SCOPE) -> str:
     now = int(time.time())
     header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
     claim = _b64url(
         json.dumps(
             {
                 "iss": email,
-                "scope": READ_SCOPE,
+                "scope": scope,
                 "aud": TOKEN_URL,
                 "iat": now,
                 "exp": now + 3600,
@@ -85,16 +88,16 @@ def _sign_jwt(email: str, pem: str) -> str:
     return f"{header}.{claim}.{_b64url(signature)}"
 
 
-def _access_token() -> str:
-    global _token, _token_exp
+def _access_token(scope: str = READ_SCOPE) -> str:
+    global _token, _token_exp, _token_scope
     now = time.time()
-    if _token and now < _token_exp - 60:
+    if _token and _token_scope == scope and now < _token_exp - 60:
         return _token
     email = _account_email()
     pem = _private_key_pem()
     if not email or not pem:
         raise SheetsError("spin sheet is not configured")
-    assertion = _sign_jwt(email, pem)
+    assertion = _sign_jwt(email, pem, scope)
     body = urllib.parse.urlencode(
         {
             "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -118,6 +121,7 @@ def _access_token() -> str:
     if not token:
         raise SheetsError("google token response was empty")
     _token = token
+    _token_scope = scope
     try:
         _token_exp = now + float(payload.get("expires_in") or 3600)
     except (TypeError, ValueError):
@@ -126,9 +130,10 @@ def _access_token() -> str:
 
 
 def reset_token_cache() -> None:
-    global _token, _token_exp
+    global _token, _token_exp, _token_scope
     _token = ""
     _token_exp = 0.0
+    _token_scope = ""
 
 
 def get_values(range_a1: str) -> list[list[str]]:
@@ -141,7 +146,7 @@ def get_values(range_a1: str) -> list[list[str]]:
     url = f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}/values/{encoded_range}"
     request = urllib.request.Request(
         url,
-        headers={"Authorization": "Bearer " + _access_token()},
+        headers={"Authorization": "Bearer " + _access_token(READ_SCOPE)},
         method="GET",
     )
     if request.get_method() != "GET":
@@ -164,3 +169,90 @@ def get_values(range_a1: str) -> list[list[str]]:
             continue
         grid.append(["" if cell is None else str(cell) for cell in row])
     return grid
+
+
+def _claims_range_ok(range_a1: str) -> bool:
+    text = (range_a1 or "").strip()
+    return text == CLAIMS_TAB or text.startswith(CLAIMS_TAB + "!")
+
+
+def _write_token() -> str:
+    return _access_token(WRITE_SCOPE)
+
+
+def ensure_claims_tab() -> None:
+    """Create the Claims tab when it is missing. Other tabs are not changed."""
+    sheet_id = _sheet_id()
+    if not sheet_id or not sheets_configured():
+        raise SheetsError("spin sheet is not configured")
+    encoded_id = urllib.parse.quote(sheet_id, safe="")
+    meta_url = f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}?fields=sheets.properties.title"
+    request = urllib.request.Request(
+        meta_url,
+        headers={"Authorization": "Bearer " + _write_token()},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise SheetsError(f"spin sheet metadata read failed ({exc.code})", exc.code) from exc
+    except urllib.error.URLError as exc:
+        raise SheetsError("spin sheet connection failed") from exc
+    titles = []
+    for sheet in payload.get("sheets") or []:
+        title = ((sheet or {}).get("properties") or {}).get("title")
+        if title:
+            titles.append(str(title))
+    if CLAIMS_TAB in titles:
+        return
+    body = json.dumps({"requests": [{"addSheet": {"properties": {"title": CLAIMS_TAB}}}]}).encode("utf-8")
+    create = urllib.request.Request(
+        f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}:batchUpdate",
+        data=body,
+        headers={
+            "Authorization": "Bearer " + _write_token(),
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(create, timeout=30) as response:
+            response.read()
+    except urllib.error.HTTPError as exc:
+        raise SheetsError(f"claims tab create failed ({exc.code})", exc.code) from exc
+    except urllib.error.URLError as exc:
+        raise SheetsError("spin sheet connection failed") from exc
+
+
+def put_claims_values(grid: list[list[str]]) -> None:
+    """Replace the Claims tab values. Writes to any other tab are refused."""
+    range_a1 = "Claims!A1"
+    if not _claims_range_ok(range_a1):
+        raise SheetsError("claim writer refused a non-Claims range")
+    sheet_id = _sheet_id()
+    if not sheet_id or not sheets_configured():
+        raise SheetsError("spin sheet is not configured")
+    encoded_id = urllib.parse.quote(sheet_id, safe="")
+    encoded_range = urllib.parse.quote(range_a1, safe="")
+    url = (
+        f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}/values/{encoded_range}"
+        "?valueInputOption=RAW"
+    )
+    body = json.dumps({"range": range_a1, "majorDimension": "ROWS", "values": grid}).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": "Bearer " + _write_token(),
+            "Content-Type": "application/json",
+        },
+        method="PUT",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            response.read()
+    except urllib.error.HTTPError as exc:
+        raise SheetsError(f"claims sheet write failed ({exc.code})", exc.code) from exc
+    except urllib.error.URLError as exc:
+        raise SheetsError("spin sheet connection failed") from exc

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel narrow">
+  <p class="eyebrow">Step 1 of 2</p>
+  <h1>Proof and delivery</h1>
+  <p class="lede">The win details are filled in from the spin record. Upload proof of the deposit or contract, then enter where the prize should be delivered.</p>
+  {% include "claim_win.html" %}
+  <form method="post" action="/claim/{{ token }}/details" class="stack" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="proof">Deposit or contract proof</label>
+    <input id="proof" name="proof" type="file" accept=".jpg,.jpeg,.png,.heic,.webp,.pdf,image/jpeg,image/png,image/heic,image/webp,application/pdf" multiple {% if not proofs %}required{% endif %}>
+    <p class="meta">JPG, PNG, HEIC, WEBP, or PDF. Up to 5 files, 10 MB each.</p>
+    {% if proofs %}
+      <p class="callout">{{ proofs|length }} file{{ '' if proofs|length == 1 else 's' }} already uploaded. Choose files again only if you want to replace them.</p>
+    {% endif %}
+    <label for="delivery_address">Prize delivery address</label>
+    <textarea id="delivery_address" name="delivery_address" rows="4" maxlength="400" required>{{ address }}</textarea>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit">Continue</button>
+  </form>
+</section>
+{% endblock %}

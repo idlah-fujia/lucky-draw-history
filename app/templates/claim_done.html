@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel narrow">
+  <p class="eyebrow">Claim received</p>
+  <h1>Thank you</h1>
+  <p class="callout" role="status">Your claim is in. Prizes will take up to 4 weeks to be delivered.</p>
+  {% include "claim_win.html" %}
+  <p class="status-pill">{{ claim.status_label }}</p>
+  <p class="meta">Submitted {{ claim.submitted_display }}</p>
+  <p class="quiet-link"><a href="/claim/{{ token }}">Check claim status</a></p>
+</section>
+{% endblock %}

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.audit import log_access
+from app.claim_routes import router as claim_router
 from app.csrf import (
     CSRF_COOKIE,
     csrf_tokens_match,
@@ -78,6 +79,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Lucky Draw History", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+app.include_router(claim_router)
 
 
 def _secure(request: Request) -> bool:
@@ -119,6 +121,7 @@ def _render(request: Request, name: str, status_code: int = 200, **context):
     context.setdefault("title", "Lucky Draw History")
     context.setdefault("csrf_token", _csrf_token(request))
     context.setdefault("role", _request_role(request) or "")
+    context.setdefault("claim_layout", False)
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
@@ -146,7 +149,9 @@ def _wants_html_page(request: Request) -> bool:
 
 
 def _is_public(path: str) -> bool:
-    return path in PUBLIC_PATHS or path == "/static" or path.startswith("/static/")
+    if path in PUBLIC_PATHS or path == "/static" or path.startswith("/static/"):
+        return True
+    return path.startswith("/claim/")
 
 
 def _is_admin_path(path: str) -> bool:

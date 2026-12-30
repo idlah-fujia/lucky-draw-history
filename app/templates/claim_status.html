@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel narrow">
+  <p class="eyebrow">Prize claim</p>
+  <h1>Claim status</h1>
+  {% include "claim_win.html" %}
+  <p class="status-pill">{{ claim.status_label }}</p>
+  <dl class="win-facts">
+    <div><dt>Submitted</dt><dd>{{ claim.submitted_display }}</dd></div>
+    <div><dt>In progress</dt><dd>{{ claim.in_progress_display }}</dd></div>
+    <div><dt>Delivered</dt><dd>{{ claim.delivered_display }}</dd></div>
+  </dl>
+  {% if claim.status != "delivered" %}
+    <p class="callout">Prizes will take up to 4 weeks to be delivered.</p>
+  {% endif %}
+</section>
+{% endblock %}

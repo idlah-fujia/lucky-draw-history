@@ -62,3 +62,5 @@ class RateLimiter:
 
 lookup_limiter = RateLimiter(limit=10, window_seconds=60.0)
 login_limiter = RateLimiter(limit=10, window_seconds=60.0)
+claim_ip_limiter = RateLimiter(limit=20, window_seconds=60.0)
+claim_token_limiter = RateLimiter(limit=10, window_seconds=60.0)

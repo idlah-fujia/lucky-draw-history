@@ -10,6 +10,9 @@ designer_constants.json
 *.csv
 .DS_Store
 
+data/claim-uploads/
+data/claim-dev-fixture.json
+
 # Cookie jars and local session dumps. Never commit these.
 cj
 cj2

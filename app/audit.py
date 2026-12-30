@@ -26,7 +26,20 @@ _EVENT_BY_ROUTE = {
     ("GET", "/admin"): "admin_view",
     ("POST", "/admin/refresh"): "admin_refresh",
     ("GET", "/healthz"): "healthz",
+    ("GET", "/admin/claims"): "admin_claims",
 }
+
+
+def public_path(path: str) -> str:
+    if path.startswith("/claim/"):
+        rest = path.split("/", 3)
+        suffix = "/" + rest[3] if len(rest) > 3 else ""
+        return "/claim/[redacted]" + suffix
+    if path.startswith("/admin/claims/") and "/proof/" in path:
+        return "/admin/claims/[id]/proof"
+    if path.startswith("/admin/claims/"):
+        return "/admin/claims/[id]"
+    return path
 
 
 def event_name(method: str, path: str, status: int) -> str:
@@ -43,13 +56,14 @@ def event_name(method: str, path: str, status: int) -> str:
 def log_access(request: Request, status: int, role: str) -> None:
     path = request.scope.get("path", request.url.path)
     method = request.method
+    logged_path = public_path(path)
     logger.info(
         "ts=%s event=%s role=%s method=%s path=%s status=%s ip=%s",
         datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        event_name(method, path, status),
+        event_name(method, logged_path, status),
         role or "anonymous",
         method,
-        path,
+        logged_path,
         status,
         client_ip(request),
     )

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel narrow">
+  <p class="eyebrow">Step 2 of 2</p>
+  <h1>Declaration and terms</h1>
+  <p class="lede">Read the declaration and terms, then tick both boxes to submit.</p>
+  {% include "claim_win.html" %}
+  <p class="meta">Delivery address</p>
+  <p class="callout">{{ address }}</p>
+  <p class="meta">{{ proofs|length }} proof file{{ '' if proofs|length == 1 else 's' }} attached.</p>
+  <div class="terms">
+    <h2>Declaration</h2>
+    <p>{{ terms.declaration }}</p>
+    <h2>Terms</h2>
+    <ol>
+      {% for item in terms.terms %}
+      <li>{{ item }}</li>
+      {% endfor %}
+    </ol>
+    <p class="meta">Terms version {{ terms.tnc_version }}</p>
+  </div>
+  <form method="post" action="/claim/{{ token }}/submit" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="tick">
+      <input type="checkbox" name="declaration" value="yes" required>
+      <span>I confirm the declaration above.</span>
+    </label>
+    <label class="tick">
+      <input type="checkbox" name="terms_ack" value="yes" required>
+      <span>I have read and agree to the terms above.</span>
+    </label>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button type="submit">Submit claim</button>
+  </form>
+  <p class="quiet-link"><a href="/claim/{{ token }}/details">Back to proof and address</a></p>
+</section>
+{% endblock %}

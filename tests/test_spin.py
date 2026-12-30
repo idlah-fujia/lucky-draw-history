@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.fields import FIELD_KEYS
 from app.refresh import collect_winner_entries, load_all, public_winner_row
-from app.sheets import READ_SCOPE, get_values, reset_token_cache, sheets_configured
+from app.sheets import READ_SCOPE, WRITE_SCOPE, get_values, put_claims_values, reset_token_cache, sheets_configured
 from app.spin import (
     format_history_range,
     is_fake_test_number,
@@ -394,6 +394,50 @@ def test_sheets_get_is_read_only(monkeypatch):
     monkeypatch.setattr("app.sheets.urllib.request.urlopen", urlopen)
     assert get_values("Entries!A1:AZ") == [["id"], ["e1"]]
     assert [item["method"] for item in seen] == ["POST", "GET"]
+    reset_token_cache()
+
+
+def test_claims_write_uses_write_scope_and_claims_tab_only(monkeypatch):
+    reset_token_cache()
+    pem = _pem()
+    monkeypatch.setenv("GOOGLE_SHEETS_ID", "sheet-fixture-id")
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_EMAIL", "reader@example.test")
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY", pem.replace("\n", "\\n"))
+    seen = []
+
+    class Response:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def read(self):
+            return json.dumps(self._payload).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def urlopen(request, timeout=0):
+        method = request.get_method()
+        url = request.full_url
+        seen.append({"method": method, "url": url})
+        if "oauth2.googleapis.com/token" in url:
+            body = request.data.decode("ascii")
+            assertion = urllib.parse.unquote(body.split("assertion=", 1)[1])
+            payload = assertion.split(".")[1]
+            padded = payload + "=" * (-len(payload) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+            assert claims["scope"] == WRITE_SCOPE
+            return Response({"access_token": "write-tok", "expires_in": 3600})
+        assert method == "PUT"
+        assert "/values/Claims" in urllib.parse.unquote(url)
+        assert "Entries" not in url
+        return Response({"updatedRange": "Claims!A1"})
+
+    monkeypatch.setattr("app.sheets.urllib.request.urlopen", urlopen)
+    put_claims_values([["claim_id"], ["clm_1"]])
+    assert [item["method"] for item in seen] == ["POST", "PUT"]
     reset_token_cache()
 
 
