@@ -273,6 +273,9 @@ def submit_claim(
     win, existing = load_claimable(spin_code)
     if existing and existing.get("status") != STATUS_REOPENED:
         raise ClaimError("This prize has already been claimed.", 409)
+    entry = find_entry_by_code(spin_code)
+    if entry is None:
+        raise ClaimError("This claim link is not valid for a prize claim.", 404)
     address = clean_address(str(draft.get("address") or ""))
     proofs = draft.get("proofs") or []
     if not proofs:

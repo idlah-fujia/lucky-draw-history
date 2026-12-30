@@ -28,6 +28,8 @@ WRITE_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SHEETS_HOST = "sheets.googleapis.com"
 CLAIMS_TAB = "Claims"
+ADMINS_TAB = "Admins"
+WRITABLE_TABS = {CLAIMS_TAB, ADMINS_TAB}
 
 _token: str = ""
 _token_exp: float = 0.0
@@ -171,17 +173,24 @@ def get_values(range_a1: str) -> list[list[str]]:
     return grid
 
 
-def _claims_range_ok(range_a1: str) -> bool:
+def _writable_tab(range_a1: str) -> str:
     text = (range_a1 or "").strip()
-    return text == CLAIMS_TAB or text.startswith(CLAIMS_TAB + "!")
+    tab = text.split("!", 1)[0]
+    return tab if tab in WRITABLE_TABS else ""
+
+
+def _claims_range_ok(range_a1: str) -> bool:
+    return _writable_tab(range_a1) == CLAIMS_TAB
 
 
 def _write_token() -> str:
     return _access_token(WRITE_SCOPE)
 
 
-def ensure_claims_tab() -> None:
-    """Create the Claims tab when it is missing. Other tabs are not changed."""
+def ensure_tab(tab: str) -> None:
+    """Create Claims or Admins when missing. Other tabs are not changed."""
+    if tab not in WRITABLE_TABS:
+        raise SheetsError("sheet helper refused to create a non-writable tab")
     sheet_id = _sheet_id()
     if not sheet_id or not sheets_configured():
         raise SheetsError("spin sheet is not configured")
@@ -204,9 +213,9 @@ def ensure_claims_tab() -> None:
         title = ((sheet or {}).get("properties") or {}).get("title")
         if title:
             titles.append(str(title))
-    if CLAIMS_TAB in titles:
+    if tab in titles:
         return
-    body = json.dumps({"requests": [{"addSheet": {"properties": {"title": CLAIMS_TAB}}}]}).encode("utf-8")
+    body = json.dumps({"requests": [{"addSheet": {"properties": {"title": tab}}}]}).encode("utf-8")
     create = urllib.request.Request(
         f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}:batchUpdate",
         data=body,
@@ -220,16 +229,20 @@ def ensure_claims_tab() -> None:
         with urllib.request.urlopen(create, timeout=30) as response:
             response.read()
     except urllib.error.HTTPError as exc:
-        raise SheetsError(f"claims tab create failed ({exc.code})", exc.code) from exc
+        raise SheetsError(f"{tab} tab create failed ({exc.code})", exc.code) from exc
     except urllib.error.URLError as exc:
         raise SheetsError("spin sheet connection failed") from exc
 
 
-def put_claims_values(grid: list[list[str]]) -> None:
-    """Replace the Claims tab values. Writes to any other tab are refused."""
-    range_a1 = "Claims!A1"
-    if not _claims_range_ok(range_a1):
-        raise SheetsError("claim writer refused a non-Claims range")
+def ensure_claims_tab() -> None:
+    ensure_tab(CLAIMS_TAB)
+
+
+def put_tab_values(tab: str, grid: list[list[str]]) -> None:
+    """Replace one writable tab. Entries and every other spin tab stay read-only."""
+    if tab not in WRITABLE_TABS:
+        raise SheetsError("sheet writer refused a non-writable tab")
+    range_a1 = f"{tab}!A1"
     sheet_id = _sheet_id()
     if not sheet_id or not sheets_configured():
         raise SheetsError("spin sheet is not configured")
@@ -253,6 +266,11 @@ def put_claims_values(grid: list[list[str]]) -> None:
         with urllib.request.urlopen(request, timeout=60) as response:
             response.read()
     except urllib.error.HTTPError as exc:
-        raise SheetsError(f"claims sheet write failed ({exc.code})", exc.code) from exc
+        raise SheetsError(f"{tab} sheet write failed ({exc.code})", exc.code) from exc
     except urllib.error.URLError as exc:
         raise SheetsError("spin sheet connection failed") from exc
+
+
+def put_claims_values(grid: list[list[str]]) -> None:
+    """Replace the Claims tab values. Writes to any other tab are refused."""
+    put_tab_values(CLAIMS_TAB, grid)

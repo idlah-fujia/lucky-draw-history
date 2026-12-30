@@ -106,6 +106,7 @@ def _entry(**overrides) -> list[str]:
             "homeowner_phone": HO_A,
             "designer_name": "Robin Ash",
             "designer_phone": ID_A,
+            "designer_email": "robin@example.test",
             "id_company": "supreme houzz",
             "prize_id": "GRAB40",
             "prize_label": "$40 Grab voucher",

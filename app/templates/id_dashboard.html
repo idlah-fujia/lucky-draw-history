@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow">Designer</p>
+      <h1>Your wins</h1>
+      <p class="meta">Signed in as {{ designer_email }}</p>
+    </div>
+    <form method="post" action="/id/logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="secondary">Log out</button>
+    </form>
+  </div>
+  {% if rows %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Event</th>
+          <th>Homeowner</th>
+          <th>Phone</th>
+          <th>Prize</th>
+          <th>Spin date</th>
+          <th>Status</th>
+          <th>Claim</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td data-label="Event">{{ row.event or "—" }}</td>
+          <td data-label="Homeowner">{{ row.homeowner_name or "—" }}</td>
+          <td data-label="Phone">{{ row.homeowner_phone }}</td>
+          <td data-label="Prize">{{ row.prize or "—" }}</td>
+          <td data-label="Spin date">{{ row.spin_date or "—" }}</td>
+          <td data-label="Status">{{ row.status }}</td>
+          <td data-label="Claim">
+            {% if row.claim_url %}
+              <a href="{{ row.claim_url }}">Claim</a>
+            {% else %}
+              —
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="callout">No wins are listed for this designer yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

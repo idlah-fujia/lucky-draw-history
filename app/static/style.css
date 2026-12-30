@@ -233,6 +233,14 @@ textarea {
 .claim-actions { margin-top: 16px; }
 .claim-actions form { margin: 0; }
 
+.admin-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-actions form { margin: 0; }
+.admin-actions button, .admin-actions select { width: 100%; }
+
 .filters {
   grid-template-columns: 1fr;
   margin-bottom: 16px;

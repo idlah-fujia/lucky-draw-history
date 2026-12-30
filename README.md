@@ -8,7 +8,7 @@ Winner history is built in memory from three sources:
 - Supabase REST (`events`, `attendees`, `attendees_rf23_draft_backup`, `audit_log`), read with GET only
 - Sure-Win Spin Google Sheet (`Entries`, plus `Events` for labels), read with GET only when the Google env vars below are set. Missing credentials skip this source. Voided, spam, incomplete, test-event, and `8000xxxx` rows are left out. A spin already listed in Renocode for the same event, homeowner number, and designer number is kept once.
 
-Designers claim a Sure-Win Spin prize at `/claim/{token}` after the homeowner has placed the 5–10% deposit. The link is signed with `CLAIM_LINK_SECRET`. Claim pages show only that one win. Submissions are written to a `Claims` tab, proof files stay off the public site, and admins manage status at `/admin/claims`. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
+Designers sign in at `/id/login` with the email and phone saved on the spin sheet. A 6-digit code is emailed only when those details match, and the page always shows the same “code is on its way” message. After sign-in, `/id` lists that designer’s wins. Claim pages at `/claim/{token}` need that designer session; the email link is only a deep link. Admins sign in with an emailed code. `ADMIN_OWNER_EMAILS` seeds the owner. `ADMIN_PASSWORD` remains a break-glass owner login unless `ADMIN_PASSWORD_LOGIN` is off. Submissions are written to a `Claims` tab, admin accounts live on an `Admins` tab, and proof files stay off the public site. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
 
 A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, Renocode `lucky_draw[].designer` backfilled from the audit log, or the spin sheet `designer_name`); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The service pulls every configured source when it starts and again at 8pm SGT on event days and the day after. A failed pull keeps the last good list. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
 
@@ -66,7 +66,9 @@ pytest
 
 | Variable | Purpose |
 | --- | --- |
-| `ADMIN_PASSWORD` | Admin sign-in |
+| `ADMIN_PASSWORD` | Break-glass owner password. Ignored when `ADMIN_PASSWORD_LOGIN` is off |
+| `ADMIN_PASSWORD_LOGIN` | Set to `0` to disable the break-glass password |
+| `ADMIN_OWNER_EMAILS` | Comma-separated owner emails seeded onto the Admins tab. Default none until set |
 | `VIEWER_PASSWORD` | Optional lookup-only sign-in |
 | `SESSION_SECRET` | Signs the session and lookup cookies |
 | `DATA_KEY` | Decrypts the CSV and constants files |

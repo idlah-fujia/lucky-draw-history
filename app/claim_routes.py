@@ -24,7 +24,8 @@ from app.claims import (
     store_proofs,
     submit_claim,
 )
-from app.claim_sheet import claim_by_id
+from app.claim_sheet import claim_by_id, find_entry_by_code
+from app.id_routes import current_designer, designer_owns
 from app.ratelimit import claim_ip_limiter, claim_token_limiter, client_ip
 
 router = APIRouter()
@@ -63,6 +64,24 @@ def _token_code(token: str) -> str | None:
     return verify_claim_token(token)
 
 
+def _claim_access(request: Request, token: str):
+    designer = current_designer(request)
+    if not designer:
+        return None, RedirectResponse("/id/login?next=/claim/" + token, status_code=303)
+    code = _token_code(token)
+    if not code:
+        if not claims_available():
+            return None, _unavailable(request)
+        return None, _unavailable(request, INVALID, 404)
+    try:
+        entry = find_entry_by_code(code)
+    except Exception:
+        entry = None
+    if entry is None or not designer_owns(entry, designer):
+        return None, _unavailable(request, INVALID, 404)
+    return code, None
+
+
 def _limited(request: Request, token: str) -> bool:
     ip_ok = claim_ip_limiter.allow(client_ip(request))
     token_ok = claim_token_limiter.allow(token)
@@ -87,11 +106,9 @@ def _clear_draft(response: Response, request: Request) -> None:
 
 @router.get("/claim/{token}", response_class=HTMLResponse)
 def claim_home(request: Request, token: str):
-    if not claims_available():
-        return _unavailable(request)
-    code = _token_code(token)
-    if not code:
-        return _unavailable(request, INVALID, 404)
+    code, blocked = _claim_access(request, token)
+    if blocked is not None:
+        return blocked
     try:
         win, existing = load_claimable(code)
     except ClaimError as exc:
@@ -122,11 +139,9 @@ def claim_start(request: Request, token: str, csrf_token: str = Form("")):
         return rejected
     if _limited(request, token):
         return _unavailable(request, RATE_LIMIT, 429)
-    if not claims_available():
-        return _unavailable(request)
-    code = _token_code(token)
-    if not code:
-        return _unavailable(request, INVALID, 404)
+    code, blocked = _claim_access(request, token)
+    if blocked is not None:
+        return blocked
     try:
         _win, existing = load_claimable(code)
     except ClaimError as exc:
@@ -140,11 +155,9 @@ def claim_start(request: Request, token: str, csrf_token: str = Form("")):
 
 @router.get("/claim/{token}/details", response_class=HTMLResponse)
 def claim_details(request: Request, token: str, error: str = ""):
-    if not claims_available():
-        return _unavailable(request)
-    code = _token_code(token)
-    if not code:
-        return _unavailable(request, INVALID, 404)
+    code, blocked = _claim_access(request, token)
+    if blocked is not None:
+        return blocked
     try:
         win, existing = load_claimable(code)
     except ClaimError as exc:
@@ -180,9 +193,9 @@ async def claim_details_save(
         return rejected
     if _limited(request, token):
         return _unavailable(request, RATE_LIMIT, 429)
-    code = _token_code(token)
-    if not code:
-        return _unavailable(request, INVALID, 404)
+    code, blocked = _claim_access(request, token)
+    if blocked is not None:
+        return blocked
     try:
         win, existing = load_claimable(code)
     except ClaimError as exc:
@@ -224,11 +237,9 @@ async def claim_details_save(
 
 @router.get("/claim/{token}/review", response_class=HTMLResponse)
 def claim_review(request: Request, token: str, error: str = ""):
-    if not claims_available():
-        return _unavailable(request)
-    code = _token_code(token)
-    if not code:
-        return _unavailable(request, INVALID, 404)
+    code, blocked = _claim_access(request, token)
+    if blocked is not None:
+        return blocked
     try:
         win, existing = load_claimable(code)
     except ClaimError as exc:
@@ -265,9 +276,9 @@ def claim_submit(
         return rejected
     if _limited(request, token):
         return _unavailable(request, RATE_LIMIT, 429)
-    code = _token_code(token)
-    if not code:
-        return _unavailable(request, INVALID, 404)
+    code, blocked = _claim_access(request, token)
+    if blocked is not None:
+        return blocked
     draft = _draft_for(request, code)
     if not draft:
         return RedirectResponse(f"/claim/{token}", status_code=303)
@@ -305,11 +316,9 @@ def claim_submit(
 
 @router.get("/claim/{token}/done", response_class=HTMLResponse)
 def claim_done(request: Request, token: str):
-    if not claims_available():
-        return _unavailable(request)
-    code = _token_code(token)
-    if not code:
-        return _unavailable(request, INVALID, 404)
+    code, blocked = _claim_access(request, token)
+    if blocked is not None:
+        return blocked
     try:
         win, existing = load_claimable(code)
     except ClaimError as exc:

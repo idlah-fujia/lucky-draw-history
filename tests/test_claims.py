@@ -33,6 +33,19 @@ def _backend(**entry_overrides) -> MemoryClaimBackend:
     return backend
 
 
+def _sign_in_designer(client, email="robin@example.test", phone=ID_A):
+    set_mail_sender(lambda _message: None)
+    sent = client.post("/id/login", data={"email": email, "phone": phone}, follow_redirects=False)
+    assert sent.status_code == 200
+    from app.claim_mail import sent_messages
+
+    body = sent_messages()[-1]["body"]
+    code = body.split("code is ", 1)[1].split(".", 1)[0]
+    verified = client.post("/id/login/code", data={"code": code}, follow_redirects=False)
+    assert verified.status_code == 303
+    return code
+
+
 def _ready(monkeypatch, tmp_path, **entry_overrides):
     monkeypatch.setenv("CLAIM_LINK_SECRET", SECRET)
     monkeypatch.setenv("CLAIM_UPLOAD_DIR", str(tmp_path / "proofs"))
@@ -104,7 +117,13 @@ def test_token_round_trip_and_forgery():
     assert verify_claim_token(token, SECRET) != verify_claim_token(other, SECRET)
 
 
-def test_claim_routes_fail_closed_without_secret(client):
+def test_claim_routes_fail_closed_without_secret(client, monkeypatch, tmp_path):
+    blocked = client.get("/claim/anything", headers=BROWSER, follow_redirects=False)
+    assert blocked.status_code == 303
+    assert blocked.headers["location"].startswith("/id/login")
+    _ready(monkeypatch, tmp_path)
+    monkeypatch.delenv("CLAIM_LINK_SECRET", raising=False)
+    _sign_in_designer(client)
     response = client.get("/claim/anything", headers=BROWSER)
     assert response.status_code == 503
     assert "not available yet" in response.text
@@ -113,6 +132,7 @@ def test_claim_routes_fail_closed_without_secret(client):
 
 def test_unknown_voided_and_test_codes_cannot_be_claimed(client, monkeypatch, tmp_path):
     _ready(monkeypatch, tmp_path)
+    _sign_in_designer(client)
     unknown = issue_claim_token("ZZZZ9999", SECRET)
     missing = client.get(f"/claim/{unknown}", headers=BROWSER)
     assert missing.status_code == 404
@@ -134,6 +154,8 @@ def test_unknown_voided_and_test_codes_cannot_be_claimed(client, monkeypatch, tm
 def test_two_page_flow_requires_ticks_and_writes_claim(client, monkeypatch, tmp_path):
     backend, token = _ready(monkeypatch, tmp_path)
     sent = []
+    set_mail_sender(lambda message: sent.append(message))
+    _sign_in_designer(client)
     set_mail_sender(lambda message: sent.append(message))
 
     landing = client.get(f"/claim/{token}")
@@ -236,6 +258,7 @@ def test_upload_validation_rejects_oversize_and_too_many():
 def test_status_auto_progress_and_admin_delivered_only(client, monkeypatch, tmp_path):
     _backend_obj, token = _ready(monkeypatch, tmp_path)
     set_mail_sender(lambda _message: None)
+    _sign_in_designer(client)
     submitted = _submit_flow(client, token)
     assert submitted.status_code == 303
     claim = list_claims()[0]
@@ -280,6 +303,7 @@ def test_status_auto_progress_and_admin_delivered_only(client, monkeypatch, tmp_
 def test_admin_can_set_in_progress_early_and_reopen(client, monkeypatch, tmp_path):
     _ready(monkeypatch, tmp_path)
     set_mail_sender(lambda _message: None)
+    _sign_in_designer(client)
     token = issue_claim_token("ABCD2345", SECRET)
     assert _submit_flow(client, token).status_code == 303
     claim_id = list_claims()[0]["claim_id"]
@@ -306,8 +330,12 @@ def test_claim_routes_are_public_and_admin_routes_stay_locked(client, monkeypatc
     _ready(monkeypatch, tmp_path)
     token = issue_claim_token("ABCD2345", SECRET)
     public = client.get(f"/claim/{token}", headers=BROWSER, follow_redirects=False)
-    assert public.status_code == 200
-    assert "Lucky Draw History" not in public.text or "Claim this prize" in public.text
+    assert public.status_code == 303
+    assert public.headers["location"].startswith("/id/login")
+    _sign_in_designer(client)
+    opened = client.get(f"/claim/{token}", headers=BROWSER, follow_redirects=False)
+    assert opened.status_code == 200
+    assert "Claim this prize" in opened.text
     locked = client.get("/admin/claims", headers={"Accept": "application/json"}, follow_redirects=False)
     assert locked.status_code == 401
     proof = client.get("/admin/claims/clm_missing/proof/0", headers={"Accept": "application/json"})
@@ -331,6 +359,7 @@ def test_viewer_cannot_open_admin_claims(client, monkeypatch, tmp_path):
 def test_admin_can_download_proof_and_public_cannot(client, monkeypatch, tmp_path):
     _ready(monkeypatch, tmp_path)
     set_mail_sender(lambda _message: None)
+    _sign_in_designer(client)
     token = issue_claim_token("ABCD2345", SECRET)
     assert _submit_flow(client, token).status_code == 303
     claim = list_claims()[0]
@@ -350,6 +379,7 @@ def test_claim_posts_are_rate_limited(client, monkeypatch, tmp_path):
     from app.ratelimit import claim_token_limiter
 
     _ready(monkeypatch, tmp_path)
+    _sign_in_designer(client)
     token = issue_claim_token("ABCD2345", SECRET)
     claim_token_limiter.reset()
     last = None
@@ -364,6 +394,7 @@ def test_claim_audit_log_redacts_token(client, monkeypatch, tmp_path, caplog):
     import logging
 
     _ready(monkeypatch, tmp_path)
+    _sign_in_designer(client)
     token = issue_claim_token("ABCD2345", SECRET)
     caplog.set_level(logging.INFO, logger="lucky_draw.audit")
     client.get(f"/claim/{token}")

@@ -38,7 +38,15 @@ from app.main import app
 from app.claim_mail import reset_mailer
 from app.claim_sheet import reset_claim_backend
 from app.claim_storage import reset_proof_store
-from app.ratelimit import claim_ip_limiter, claim_token_limiter, login_limiter, lookup_limiter
+from app.ratelimit import (
+    claim_ip_limiter,
+    claim_token_limiter,
+    login_limiter,
+    lookup_limiter,
+    otp_email_limiter,
+    otp_ip_limiter,
+    otp_phone_limiter,
+)
 from app.store import store
 
 ROWS = [
@@ -105,6 +113,9 @@ def client():
     login_limiter.reset()
     claim_ip_limiter.reset()
     claim_token_limiter.reset()
+    otp_ip_limiter.reset()
+    otp_email_limiter.reset()
+    otp_phone_limiter.reset()
     reset_claim_backend()
     reset_proof_store()
     reset_mailer()

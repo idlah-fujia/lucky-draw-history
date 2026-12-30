@@ -58,6 +58,12 @@ class ClaimBackend:
     def write_claims(self, grid: list[list[str]]) -> None:
         raise NotImplementedError
 
+    def admins_grid(self) -> list[list[str]]:
+        return []
+
+    def write_admins(self, grid: list[list[str]]) -> None:
+        raise ClaimSheetError("admin store is read-only")
+
 
 class MemoryClaimBackend(ClaimBackend):
     def __init__(
@@ -69,6 +75,7 @@ class MemoryClaimBackend(ClaimBackend):
         self.entries = entries or []
         self.events = events or []
         self.claims = claims or []
+        self.admins: list[list[str]] = []
 
     def entries_grid(self) -> list[list[str]]:
         return [list(row) for row in self.entries]
@@ -82,6 +89,12 @@ class MemoryClaimBackend(ClaimBackend):
     def write_claims(self, grid: list[list[str]]) -> None:
         self.claims = [list(row) for row in grid]
 
+    def admins_grid(self) -> list[list[str]]:
+        return [list(row) for row in self.admins]
+
+    def write_admins(self, grid: list[list[str]]) -> None:
+        self.admins = [list(row) for row in grid]
+
 
 class FileClaimBackend(MemoryClaimBackend):
     """Local JSON fixture for screenshots and development. Not used in production."""
@@ -90,12 +103,25 @@ class FileClaimBackend(MemoryClaimBackend):
         self.path = path
         payload = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         super().__init__(payload.get("entries") or [], payload.get("events") or [], payload.get("claims") or [])
+        self.admins = payload.get("admins") or []
+
+    def _persist(self) -> None:
+        payload = {
+            "entries": self.entries,
+            "events": self.events,
+            "claims": self.claims,
+            "admins": self.admins,
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(payload), encoding="utf-8")
 
     def write_claims(self, grid: list[list[str]]) -> None:
         super().write_claims(grid)
-        payload = {"entries": self.entries, "events": self.events, "claims": self.claims}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(payload), encoding="utf-8")
+        self._persist()
+
+    def write_admins(self, grid: list[list[str]]) -> None:
+        super().write_admins(grid)
+        self._persist()
 
 
 class GoogleClaimBackend(ClaimBackend):
@@ -118,6 +144,20 @@ class GoogleClaimBackend(ClaimBackend):
     def write_claims(self, grid: list[list[str]]) -> None:
         sheets.ensure_claims_tab()
         sheets.put_claims_values(grid)
+
+    def admins_grid(self) -> list[list[str]]:
+        sheets.ensure_tab("Admins")
+        try:
+            return sheets.get_values("Admins!A1:Z")
+        except sheets.SheetsError as exc:
+            if exc.status == 400:
+                sheets.ensure_tab("Admins")
+                return sheets.get_values("Admins!A1:Z")
+            raise
+
+    def write_admins(self, grid: list[list[str]]) -> None:
+        sheets.ensure_tab("Admins")
+        sheets.put_tab_values("Admins", grid)
 
 
 def reset_claim_backend() -> None:
@@ -150,6 +190,41 @@ def _cell(row: list[str], columns: dict[str, int], name: str) -> str:
     if index is None or index >= len(row):
         return ""
     return str(row[index] or "").strip()
+
+
+def list_entries() -> list[dict[str, str]]:
+    backend = claim_backend()
+    grid = backend.entries_grid()
+    if not grid:
+        return []
+    columns = _header_map(grid[0])
+    rows: list[dict[str, str]] = []
+    for row in grid[1:]:
+        if not any(str(cell).strip() for cell in row):
+            continue
+        mapped = entry_from_row(row, columns)
+        mapped["code"] = "".join(_cell(row, columns, "code").split()).upper()
+        mapped["designer_email"] = _cell(row, columns, "designer_email")
+        mapped["homeowner_email"] = _cell(row, columns, "homeowner_email")
+        rows.append(mapped)
+    return rows
+
+
+def find_designer(email: str, phone: str) -> dict[str, str] | None:
+    from app.identity import normalize_designer_phone, normalize_email
+
+    wanted_email = normalize_email(email)
+    wanted_phone = normalize_designer_phone(phone)
+    if not wanted_email or not wanted_phone:
+        return None
+    match = None
+    for entry in list_entries():
+        if normalize_email(entry.get("designer_email", "")) != wanted_email:
+            continue
+        if normalize_designer_phone(entry.get("designer_phone", "")) != wanted_phone:
+            continue
+        match = entry
+    return match
 
 
 def find_entry_by_code(code: str) -> dict[str, str] | None:

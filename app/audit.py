@@ -53,6 +53,15 @@ def event_name(method: str, path: str, status: int) -> str:
     return _EVENT_BY_ROUTE.get((method, path), "request")
 
 
+def log_admin_action(action: str, role: str) -> None:
+    logger.info(
+        "ts=%s event=admin_action action=%s role=%s",
+        datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        action,
+        role or "admin",
+    )
+
+
 def log_access(request: Request, status: int, role: str) -> None:
     path = request.scope.get("path", request.url.path)
     method = request.method

@@ -10,6 +10,10 @@ services:
     envVars:
       - key: ADMIN_PASSWORD
         sync: false
+      - key: ADMIN_PASSWORD_LOGIN
+        sync: false
+      - key: ADMIN_OWNER_EMAILS
+        sync: false
       - key: VIEWER_PASSWORD
         sync: false
       - key: DATA_KEY
