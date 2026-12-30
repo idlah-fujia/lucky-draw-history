@@ -13,11 +13,11 @@
   </div>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   <form method="get" action="/admin/claims" class="filters claim-filters">
-    <div>
+    <div class="filter-field">
       <label for="q">Search</label>
       <input id="q" name="q" type="search" value="{{ query }}" placeholder="Claim, event, designer, firm, or prize">
     </div>
-    <div>
+    <div class="filter-field">
       <label for="status">Status</label>
       <select id="status" name="status">
         <option value="" {% if not status %}selected{% endif %}>All statuses</option>
@@ -27,7 +27,7 @@
         <option value="reopened" {% if status == "reopened" %}selected{% endif %}>Reopened</option>
       </select>
     </div>
-    <div>
+    <div class="filter-field">
       <label for="event">Event</label>
       <select id="event" name="event">
         <option value="" {% if not event %}selected{% endif %}>All events</option>
