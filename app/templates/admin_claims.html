@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow">Admin</p>
+      <h1>Prize claims</h1>
+      <p class="meta">{{ rows|length }} claim{{ '' if rows|length == 1 else 's' }} shown.</p>
+    </div>
+    <div class="actions">
+      <a class="button-link secondary" href="/admin">Winner history</a>
+    </div>
+  </div>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="get" action="/admin/claims" class="filters claim-filters">
+    <div>
+      <label for="q">Search</label>
+      <input id="q" name="q" type="search" value="{{ query }}" placeholder="Claim, event, designer, firm, or prize">
+    </div>
+    <div>
+      <label for="status">Status</label>
+      <select id="status" name="status">
+        <option value="" {% if not status %}selected{% endif %}>All statuses</option>
+        <option value="submitted" {% if status == "submitted" %}selected{% endif %}>Submitted</option>
+        <option value="in_progress" {% if status == "in_progress" %}selected{% endif %}>In progress</option>
+        <option value="delivered" {% if status == "delivered" %}selected{% endif %}>Delivered</option>
+        <option value="reopened" {% if status == "reopened" %}selected{% endif %}>Reopened</option>
+      </select>
+    </div>
+    <div>
+      <label for="event">Event</label>
+      <select id="event" name="event">
+        <option value="" {% if not event %}selected{% endif %}>All events</option>
+        {% for name in events %}
+        <option value="{{ name }}" {% if event == name %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="secondary">Apply</button>
+  </form>
+  {% if rows %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Claim</th>
+          <th>Event</th>
+          <th>Designer</th>
+          <th>Prize</th>
+          <th>Status</th>
+          <th>Submitted</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td data-label="Claim"><a href="/admin/claims/{{ row.claim_id }}">{{ row.claim_id }}</a></td>
+          <td data-label="Event">{{ row.event or "—" }}</td>
+          <td data-label="Designer">{{ row.designer_name or "—" }}</td>
+          <td data-label="Prize">{{ row.prize_label or "—" }}</td>
+          <td data-label="Status">{{ row.status_label }}</td>
+          <td data-label="Submitted">{{ row.submitted_display }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="callout">No claims match this filter.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel">
+  <p class="eyebrow">Admin</p>
+  <h1>Prize claim</h1>
+  <p class="status-pill">{{ claim.status_label }}</p>
+  <dl class="win-facts">
+    <div><dt>Claim</dt><dd>{{ claim.claim_id }}</dd></div>
+    <div><dt>Event</dt><dd>{{ claim.event or "—" }}</dd></div>
+    <div><dt>Homeowner</dt><dd>{{ claim.homeowner_name or "—" }}</dd></div>
+    <div><dt>Designer</dt><dd>{{ claim.designer_name or "—" }}</dd></div>
+    <div><dt>Designer phone</dt><dd>{{ claim.designer_phone or "—" }}</dd></div>
+    <div><dt>ID firm</dt><dd>{{ claim.id_company or "—" }}</dd></div>
+    <div><dt>Prize</dt><dd>{{ claim.prize_label or "—" }}</dd></div>
+    <div><dt>Delivery address</dt><dd>{{ claim.delivery_address or "—" }}</dd></div>
+    <div><dt>Submitted</dt><dd>{{ claim.submitted_display }}</dd></div>
+    <div><dt>In progress</dt><dd>{{ claim.in_progress_display }}{% if claim.in_progress_by %} · {{ claim.in_progress_by }}{% endif %}</dd></div>
+    <div><dt>Delivered</dt><dd>{{ claim.delivered_display }}{% if claim.delivered_by %} · {{ claim.delivered_by }}{% endif %}</dd></div>
+    <div><dt>Terms version</dt><dd>{{ claim.tnc_version or "—" }}</dd></div>
+  </dl>
+  <h2>Proof</h2>
+  {% if proofs %}
+    <ul class="proof-list">
+      {% for key in proofs %}
+      <li><a href="/admin/claims/{{ claim.claim_id }}/proof/{{ loop.index0 }}">Download proof {{ loop.index }}</a></li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="callout">No proof files are stored for this claim.</p>
+  {% endif %}
+  <div class="actions claim-actions">
+    {% if claim.status != "delivered" %}
+    <form method="post" action="/admin/claims/{{ claim.claim_id }}/status">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="status" value="in_progress">
+      <button type="submit">Mark in progress</button>
+    </form>
+    <form method="post" action="/admin/claims/{{ claim.claim_id }}/status">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="status" value="delivered">
+      <button type="submit">Delivered</button>
+    </form>
+    {% endif %}
+    {% if claim.status != "reopened" %}
+    <form method="post" action="/admin/claims/{{ claim.claim_id }}/status">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="status" value="reopened">
+      <button type="submit" class="secondary">Reopen claim</button>
+    </form>
+    {% endif %}
+  </div>
+  <p class="quiet-link"><a href="/admin/claims">Back to claims</a></p>
+</section>
+{% endblock %}

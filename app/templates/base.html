@@ -10,13 +10,21 @@
 </head>
 <body>
   <header class="top">
+    {% if claim_layout %}
+    <span class="brand">IDLah · Reno Fiesta</span>
+    {% else %}
     <a class="brand" href="/">IDLah · Reno Fiesta</a>
+    {% endif %}
   </header>
   <main>
     {% block body %}{% endblock %}
   </main>
   <footer>
+    {% if claim_layout %}
+    <p>Prize claims for Reno Fiesta and IDLah Sure-Win Spin.</p>
+    {% else %}
     <p>Lucky draw wins for Reno Fiesta and IDLah events in Singapore.</p>
+    {% endif %}
   </footer>
 </body>
 </html>

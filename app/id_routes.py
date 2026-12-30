@@ -1,0 +1,209 @@
+"""Designer sign-in and the designer dashboard."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from app.claim_mail import send_email
+from app.claim_sheet import claim_by_code, find_designer, list_entries
+from app.claim_token import claims_available, issue_claim_token
+from app.claims import entry_is_claimable, public_win, status_view
+from app.identity import mask_phone, normalize_designer_phone, normalize_email
+from app.id_session import ID_COOKIE, ID_MAX_AGE, issue_id_session, read_id_session
+from app.otp import CODE_SENT, OTP_COOKIE, check_otp, issue_otp
+from app.ratelimit import client_ip, otp_email_limiter, otp_ip_limiter, otp_phone_limiter
+
+router = APIRouter()
+
+
+def _helpers():
+    from app import main as main_app
+
+    return main_app
+
+
+def _page(request: Request, name: str, status_code: int = 200, **context):
+    context.setdefault("claim_layout", True)
+    return _helpers()._render(request, name, status_code=status_code, **context)
+
+
+def current_designer(request: Request) -> dict[str, str] | None:
+    cached = getattr(request.state, "designer", None)
+    if cached is not None:
+        return cached or None
+    designer = read_id_session(request.cookies.get(ID_COOKIE))
+    request.state.designer = designer or {}
+    return designer
+
+
+def _safe_next(value: str) -> str:
+    value = (value or "").strip()
+    if not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return "/id"
+    if value.startswith("/id") or value.startswith("/claim/"):
+        return value
+    return "/id"
+
+
+def _maybe_dev_code(code: str) -> None:
+    path = os.environ.get("OTP_DEV_FILE", "").strip()
+    if path and code:
+        Path(path).write_text(code, encoding="utf-8")
+
+
+def _send_code(email: str, code: str) -> None:
+    send_email(
+        to=[email],
+        subject="Your IDLah sign-in code",
+        body=f"Your sign-in code is {code}. It expires in 10 minutes.",
+    )
+    _maybe_dev_code(code)
+
+
+@router.get("/id/login", response_class=HTMLResponse)
+def id_login_form(request: Request, next: str = ""):
+    if current_designer(request):
+        return RedirectResponse(_safe_next(next), status_code=303)
+    return _page(
+        request,
+        "id_login.html",
+        title="Designer sign in",
+        next=_safe_next(next) if next else "",
+        error="",
+        notice="",
+    )
+
+
+@router.post("/id/login")
+def id_login(request: Request, email: str = Form(""), phone: str = Form(""), next: str = Form(""), csrf_token: str = Form("")):
+    main_app = _helpers()
+    rejected = main_app._csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    email_n = normalize_email(email)
+    phone_n = normalize_designer_phone(phone) or ""
+    allowed = (
+        otp_ip_limiter.allow(client_ip(request))
+        and otp_email_limiter.allow(email_n or "blank")
+        and otp_phone_limiter.allow(phone_n or "blank")
+    )
+    matched = None
+    if allowed and email_n and phone_n:
+        try:
+            matched = find_designer(email_n, phone_n)
+        except Exception:
+            matched = None
+    cookie, code = issue_otp(purpose="id", email=email_n, phone=phone_n, send=bool(matched) and allowed)
+    if matched and allowed and code:
+        _send_code(email_n, code)
+    response = _page(
+        request,
+        "id_code.html",
+        title="Enter sign-in code",
+        next=_safe_next(next) if next else "",
+        notice=CODE_SENT,
+        error="" if allowed else "Too many sign-in attempts. Wait a minute and try again.",
+    )
+    main_app._set_cookie(response, request, OTP_COOKIE, cookie, max_age=10 * 60)
+    return response
+
+
+@router.get("/id/login/code", response_class=HTMLResponse)
+def id_code_form(request: Request, next: str = ""):
+    return _page(request, "id_code.html", title="Enter sign-in code", next=_safe_next(next) if next else "", notice=CODE_SENT, error="")
+
+
+@router.post("/id/login/code")
+def id_code(request: Request, code: str = Form(""), next: str = Form(""), csrf_token: str = Form("")):
+    main_app = _helpers()
+    rejected = main_app._csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    payload, error, updated = check_otp(request.cookies.get(OTP_COOKIE), code, purpose="id")
+    if error or payload is None:
+        response = _page(
+            request,
+            "id_code.html",
+            status_code=401,
+            title="Enter sign-in code",
+            next=_safe_next(next) if next else "",
+            notice=CODE_SENT,
+            error=error or "That code is not valid. Request a new one.",
+        )
+        if updated:
+            main_app._set_cookie(response, request, OTP_COOKIE, updated, max_age=10 * 60)
+        return response
+    response = RedirectResponse(_safe_next(next), status_code=303)
+    main_app._set_cookie(response, request, ID_COOKIE, issue_id_session(payload["email"], payload["phone"]), max_age=ID_MAX_AGE)
+    main_app._clear_cookie(response, request, OTP_COOKIE)
+    request.state.designer = {"email": payload["email"], "phone": payload["phone"]}
+    return response
+
+
+@router.post("/id/logout")
+def id_logout(request: Request, csrf_token: str = Form("")):
+    main_app = _helpers()
+    rejected = main_app._csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    response = RedirectResponse("/id/login", status_code=303)
+    main_app._clear_cookie(response, request, ID_COOKIE)
+    return response
+
+
+def designer_owns(entry: dict[str, str], designer: dict[str, str]) -> bool:
+    return (
+        normalize_email(entry.get("designer_email", "")) == designer.get("email")
+        and normalize_designer_phone(entry.get("designer_phone", "")) == designer.get("phone")
+    )
+
+
+@router.get("/id", response_class=HTMLResponse)
+def id_dashboard(request: Request):
+    designer = current_designer(request)
+    if not designer:
+        return RedirectResponse("/id/login?next=/id", status_code=303)
+    rows = []
+    try:
+        entries = list_entries()
+    except Exception:
+        entries = []
+    for entry in entries:
+        if not designer_owns(entry, designer):
+            continue
+        if not entry_is_claimable(entry) and not claim_by_code(entry.get("code", "")):
+            continue
+        win = public_win(entry)
+        claim = None
+        try:
+            claim = claim_by_code(entry.get("code", ""))
+        except Exception:
+            claim = None
+        status = ""
+        claim_url = ""
+        if claim and claim.get("status") != "reopened":
+            status = status_view(claim).get("status_label", "")
+        elif entry_is_claimable(entry) and claims_available():
+            claim_url = "/claim/" + issue_claim_token(entry.get("code", ""))
+        rows.append(
+            {
+                "event": win.get("event", ""),
+                "homeowner_name": win.get("homeowner_name", ""),
+                "homeowner_phone": mask_phone(entry.get("homeowner_phone", "")),
+                "prize": win.get("prize_label", ""),
+                "spin_date": entry.get("spun_at", "")[:10] or entry.get("event_date", ""),
+                "status": status or "Not claimed",
+                "claim_url": claim_url,
+            }
+        )
+    return _page(
+        request,
+        "id_dashboard.html",
+        title="Your wins",
+        rows=rows,
+        designer_email=designer.get("email", ""),
+    )

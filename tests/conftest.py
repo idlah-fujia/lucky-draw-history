@@ -8,12 +8,45 @@ os.environ["SKIP_STARTUP_REFRESH"] = "1"
 os.environ.pop("SUPABASE_URL", None)
 os.environ.pop("SUPABASE_SERVICE_ROLE_KEY", None)
 os.environ.pop("DATA_KEY", None)
+os.environ.pop("VIEWER_PASSWORD", None)
+os.environ.pop("TRUST_CF_CONNECTING_IP", None)
+os.environ.pop("PRE_RENOCODE_CSV_ENC", None)
+os.environ.pop("DESIGNER_CONSTANTS_ENC", None)
+os.environ.pop("GOOGLE_SHEETS_ID", None)
+os.environ.pop("GOOGLE_SERVICE_ACCOUNT_EMAIL", None)
+os.environ.pop("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY", None)
+os.environ.pop("CLAIM_LINK_SECRET", None)
+os.environ.pop("CLAIM_BASE_URL", None)
+os.environ.pop("CLAIM_NOTIFY_TO", None)
+os.environ.pop("CLAIM_DEV_FIXTURE", None)
+os.environ.pop("CLAIM_UPLOAD_DIR", None)
+os.environ.pop("SMTP_HOST", None)
+os.environ.pop("SMTP_PORT", None)
+os.environ.pop("SMTP_USER", None)
+os.environ.pop("SMTP_PASS", None)
+os.environ.pop("EMAIL_FROM", None)
+os.environ.pop("R2_ACCOUNT_ID", None)
+os.environ.pop("R2_ACCESS_KEY_ID", None)
+os.environ.pop("R2_SECRET_ACCESS_KEY", None)
+os.environ.pop("R2_BUCKET", None)
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.csrf import CSRF_COOKIE, CSRF_FIELD
 from app.main import app
-from app.ratelimit import login_limiter, lookup_limiter
+from app.claim_mail import reset_mailer
+from app.claim_sheet import reset_claim_backend
+from app.claim_storage import reset_proof_store
+from app.ratelimit import (
+    claim_ip_limiter,
+    claim_token_limiter,
+    login_limiter,
+    lookup_limiter,
+    otp_email_limiter,
+    otp_ip_limiter,
+    otp_phone_limiter,
+)
 from app.store import store
 
 ROWS = [
@@ -40,10 +73,54 @@ ROWS = [
 ]
 
 
+def _ensure_csrf(test_client: TestClient) -> str:
+    token = test_client.cookies.get(CSRF_COOKIE)
+    if token:
+        return token
+    test_client.get("/login")
+    return test_client.cookies.get(CSRF_COOKIE) or ""
+
+
+def attach_csrf(test_client: TestClient) -> TestClient:
+    original_post = test_client.post
+
+    def post(url, *args, **kwargs):
+        skip_csrf = kwargs.pop("skip_csrf", False)
+        if not skip_csrf:
+            data = kwargs.get("data")
+            files = kwargs.get("files")
+            json_body = kwargs.get("json")
+            content = kwargs.get("content")
+            if data is None and files is None and json_body is None and content is None:
+                data = {}
+            if files is not None and data is None:
+                data = {}
+            if isinstance(data, dict) and CSRF_FIELD not in data:
+                data = dict(data)
+                data[CSRF_FIELD] = _ensure_csrf(test_client)
+                kwargs["data"] = data
+        return original_post(url, *args, **kwargs)
+
+    test_client.post = post  # type: ignore[method-assign]
+    test_client.raw_post = original_post  # type: ignore[attr-defined]
+    return test_client
+
+
 @pytest.fixture
 def client():
     store.set_rows(ROWS, updated_at=datetime(2026, 11, 25, 16, 47, tzinfo=ZoneInfo("Asia/Singapore")))
     lookup_limiter.reset()
     login_limiter.reset()
+    claim_ip_limiter.reset()
+    claim_token_limiter.reset()
+    otp_ip_limiter.reset()
+    otp_email_limiter.reset()
+    otp_phone_limiter.reset()
+    reset_claim_backend()
+    reset_proof_store()
+    reset_mailer()
     with TestClient(app) as test_client:
-        yield test_client
+        yield attach_csrf(test_client)
+    reset_claim_backend()
+    reset_proof_store()
+    reset_mailer()

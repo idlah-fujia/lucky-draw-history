@@ -5,12 +5,14 @@
   <h1>Lucky Draw History</h1>
   <p class="lede">Check wins from Reno Fiesta and IDLah. Enter the interior designer’s (ID) number.</p>
   <form method="post" action="/lookup" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="phone">Designer phone number</label>
     <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="32" placeholder="8-digit number" value="{{ phone or '' }}" required>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button type="submit">Show wins</button>
   </form>
   <form method="post" action="/logout" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit" class="secondary">Log out</button>
   </form>
 </section>

@@ -136,6 +136,111 @@ button.secondary {
 
 button.secondary:hover { background: #e7f0eb; }
 
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--brand);
+  color: #f7f3ea;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.button-link.secondary {
+  background: transparent;
+  color: var(--brand);
+  border: 1px solid var(--brand);
+}
+
+textarea {
+  width: 100%;
+  border: 1px solid #d9cbb8;
+  background: #fff;
+  color: var(--ink);
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 1rem;
+  border-radius: 12px;
+  resize: vertical;
+}
+
+.win-facts {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 18px;
+}
+
+.win-facts div {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.win-facts dt {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.win-facts dd { margin: 0; }
+
+.terms {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 0 0 16px;
+}
+
+.terms h2 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+
+.terms ol { margin: 0 0 8px; padding-left: 1.2rem; }
+
+.tick {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-weight: 600;
+}
+
+.tick input {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+.status-pill {
+  display: inline-block;
+  margin: 0 0 14px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #e7f0eb;
+  color: var(--brand-deep);
+  font-weight: 700;
+}
+
+.proof-list { padding-left: 1.2rem; }
+.claim-actions { margin-top: 16px; }
+.claim-actions form { margin: 0; }
+
+.admin-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-actions form { margin: 0; }
+.admin-actions button, .admin-actions select { width: 100%; }
+
 .filters {
   grid-template-columns: 1fr;
   margin-bottom: 16px;
@@ -186,6 +291,7 @@ th {
 
 @media (min-width: 800px) {
   .filters { grid-template-columns: 1.4fr 1fr auto; }
+  .filters.claim-filters { grid-template-columns: 1.4fr 1fr 1fr auto; }
   .filters button { width: auto; }
   .panel { padding: 28px 26px; }
 }

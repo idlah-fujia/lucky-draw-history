@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel narrow">
+  <p class="eyebrow">Prize claim</p>
+  <h1>Claim this prize</h1>
+  <p class="lede">Check the win below. Start the claim only after the homeowner has placed the 5–10% renovation deposit with the ID firm.</p>
+  {% include "claim_win.html" %}
+  <form method="post" action="/claim/{{ token }}/start" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit">Claim</button>
+  </form>
+</section>
+{% endblock %}
