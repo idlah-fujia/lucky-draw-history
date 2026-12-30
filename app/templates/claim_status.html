@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="panel narrow">
+  {% set mascot = "otter-cta.svg" %}
+  {% include "mascot.html" %}
   <p class="eyebrow">Prize claim</p>
   <h1>Claim status</h1>
   {% include "claim_win.html" %}

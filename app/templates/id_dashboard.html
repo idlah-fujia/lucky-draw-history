@@ -37,7 +37,7 @@
           <td data-label="Status">{{ row.status }}</td>
           <td data-label="Claim">
             {% if row.claim_url %}
-              <a href="{{ row.claim_url }}">Claim</a>
+              <a class="claim-link" href="{{ row.claim_url }}">Claim</a>
             {% else %}
               —
             {% endif %}
@@ -48,6 +48,8 @@
     </table>
   </div>
   {% else %}
+    {% set mascot = "otter-homeowner.svg" %}
+    {% include "mascot.html" %}
     <p class="callout">No wins are listed for this designer yet.</p>
   {% endif %}
 </section>
