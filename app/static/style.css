@@ -263,6 +263,7 @@ textarea {
 }
 
 .quiet-link { margin: 16px 4px; }
+.spam-note { margin: 4px 0 12px; color: var(--muted); font-size: 0.95em; line-height: 1.45; }
 .quiet-link a { color: var(--muted); }
 
 .search { margin-bottom: 8px; }

@@ -4,6 +4,7 @@
   <p class="eyebrow">Designer sign in</p>
   <h1>Enter the code</h1>
   {% if notice %}<p class="callout" role="status">{{ notice }}</p>{% endif %}
+  <p class="spam-note">Can't find the email? It can take a minute to arrive. Please check your Spam or Junk folder, and mark it as "Not spam" so future codes reach your inbox.</p>
   <form method="post" action="/id/login/code" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
