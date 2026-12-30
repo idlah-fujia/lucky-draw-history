@@ -12,6 +12,9 @@ os.environ.pop("VIEWER_PASSWORD", None)
 os.environ.pop("TRUST_CF_CONNECTING_IP", None)
 os.environ.pop("PRE_RENOCODE_CSV_ENC", None)
 os.environ.pop("DESIGNER_CONSTANTS_ENC", None)
+os.environ.pop("GOOGLE_SHEETS_ID", None)
+os.environ.pop("GOOGLE_SERVICE_ACCOUNT_EMAIL", None)
+os.environ.pop("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY", None)
 
 import pytest
 from fastapi.testclient import TestClient

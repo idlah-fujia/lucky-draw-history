@@ -113,9 +113,12 @@ class WinnerStore:
         except Exception:
             logger.warning("could not load event days; keeping previous schedule")
             days = None
+        row_days = event_days_from_names(row.get("event") for row in rows)
         with self._lock:
             if days is not None:
-                self.event_days = days
+                self.event_days = days | row_days
+            else:
+                self.event_days = set(self.event_days) | row_days
             self.rows = rows
             self.updated_at = datetime.now(SGT)
             self.last_error = None

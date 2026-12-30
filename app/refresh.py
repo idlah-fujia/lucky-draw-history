@@ -1,10 +1,11 @@
 """In-memory port of the original lucky-draw refresh script.
 
 The row rules match that script: pre-Renocode CSV and live Renocode tables
-(events, attendees, attendees_rf23_draft_backup, audit_log). Phone maps that
-were hard-coded in the original are loaded from the encrypted
-designer-constants file and are empty when that file is absent.
-Nothing is written to disk.
+(events, attendees, attendees_rf23_draft_backup, audit_log). Completed
+Sure-Win Spin wins from the spin site's Entries sheet are merged in when
+that source is configured. Phone maps that were hard-coded in the original
+are loaded from the encrypted designer-constants file and are empty when
+that file is absent. Nothing is written to disk.
 """
 
 from __future__ import annotations
@@ -329,8 +330,8 @@ def _read_csv(text: str) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(text or "")))
 
 
-def build_rows(pre_csv: str, sb_get: GetFn, constants: dict | None = None) -> list[dict[str, str]]:
-    """Return winner rows in the original order. Each row has the public fields."""
+def collect_winner_entries(pre_csv: str, sb_get: GetFn, constants: dict | None = None) -> list[dict[str, str]]:
+    """Return internal winner entries from the pre-Renocode CSV and Renocode tables."""
     canon = normalize_constants(constants)
     verified = canon["VERIFIED_TYPO_CANONICAL"]
     whatsapp = canon["WHATSAPP_KNOWN_NUMBERS"]
@@ -509,19 +510,25 @@ def build_rows(pre_csv: str, sb_get: GetFn, constants: dict | None = None) -> li
 
     order_map = {code: index for index, code in enumerate(EVENT_ORDER)}
     entries.sort(key=lambda entry: (order_map.get(entry["event_code"], 999), entry["firm"].lower(), entry["homeowner"].lower()))
-    return [
-        {
-            "event": entry["event"],
-            "id_firm": entry["firm"],
-            "designer_name": entry.get("_designer_internal", ""),
-            "id_number": entry["id_number"],
-            "homeowner": entry["homeowner"],
-            "homeowner_number": entry["homeowner_number"],
-            "item_won": entry["item_won"],
-            "prize_value": parse_prize_value(entry["item_won"]),
-        }
-        for entry in entries
-    ]
+    return entries
+
+
+def public_winner_row(entry: dict[str, str]) -> dict[str, str]:
+    return {
+        "event": entry["event"],
+        "id_firm": entry["firm"],
+        "designer_name": entry.get("_designer_internal", ""),
+        "id_number": entry["id_number"],
+        "homeowner": entry["homeowner"],
+        "homeowner_number": entry["homeowner_number"],
+        "item_won": entry["item_won"],
+        "prize_value": parse_prize_value(entry["item_won"]),
+    }
+
+
+def build_rows(pre_csv: str, sb_get: GetFn, constants: dict | None = None) -> list[dict[str, str]]:
+    """Return winner rows in the original order. Each row has the public fields."""
+    return [public_winner_row(entry) for entry in collect_winner_entries(pre_csv, sb_get, constants)]
 
 
 def _decrypt_text(path: Path, key_b64: str) -> str:
@@ -569,6 +576,16 @@ def load_all() -> list[dict[str, str]]:
     key = os.environ.get("DATA_KEY", "").strip()
     pre = load_pre_csv(data_dir, key)
     constants = load_constants(data_dir / "designer_constants.json.enc.b64.txt", key)
-    rows = build_rows(pre, sb.get, constants)
-    logger.info("built winner rows count=%s", len(rows))
+    entries = collect_winner_entries(pre, sb.get, constants)
+    from app.spin import load_spin_winners, merge_spin_entries, sort_winner_entries
+
+    spin_rows, spin_stats = load_spin_winners()
+    merged, overlap = merge_spin_entries(entries, spin_rows)
+    rows = [public_winner_row(entry) for entry in sort_winner_entries(merged)]
+    logger.info(
+        "built winner rows count=%s spin_kept=%s spin_overlap=%s",
+        len(rows),
+        spin_stats.get("kept", 0) - overlap,
+        overlap,
+    )
     return rows
