@@ -14,11 +14,12 @@ import base64
 import json
 import logging
 import os
+import random
+import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
+import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
@@ -33,9 +34,14 @@ ADMINS_TAB = "Admins"
 ACTIVITY_TAB = "Activity"
 WRITABLE_TABS = {CLAIMS_TAB, ADMINS_TAB, ACTIVITY_TAB}
 
-_token: str = ""
-_token_exp: float = 0.0
-_token_scope: str = ""
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+MAX_ATTEMPTS = 4
+
+_lock = threading.Lock()
+_tokens: dict[str, tuple[str, float]] = {}
+_http: httpx.Client | None = None
+_known_tabs: set[str] = set()
+_tabs_loaded = False
 
 
 class SheetsError(Exception):
@@ -92,11 +98,56 @@ def _sign_jwt(email: str, pem: str, scope: str = READ_SCOPE) -> str:
     return f"{header}.{claim}.{_b64url(signature)}"
 
 
+def _client() -> httpx.Client:
+    global _http
+    with _lock:
+        if _http is None:
+            _http = httpx.Client(
+                timeout=httpx.Timeout(60.0, connect=15.0),
+                limits=httpx.Limits(max_keepalive_connections=8, max_connections=8),
+                headers={"Accept": "application/json"},
+            )
+        return _http
+
+
+def _sleep_backoff(attempt: int) -> None:
+    delay = min(8.0, 0.4 * (2 ** (attempt - 1)))
+    time.sleep(delay + random.uniform(0, delay * 0.25))
+
+
+def _send(method: str, url: str, *, headers: dict[str, str], content: bytes | None = None, timeout: float = 60.0) -> httpx.Response:
+    last_status = 0
+    last_error: Exception | None = None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            response = _client().request(method, url, headers=headers, content=content, timeout=timeout)
+        except httpx.RequestError as exc:
+            last_error = exc
+            logger.warning("sheets connection failed attempt=%s", attempt)
+            if attempt >= MAX_ATTEMPTS:
+                raise SheetsError("spin sheet connection failed") from exc
+            _sleep_backoff(attempt)
+            continue
+        last_status = response.status_code
+        if response.status_code in RETRY_STATUSES and attempt < MAX_ATTEMPTS:
+            logger.warning("sheets request failed status=%s attempt=%s", response.status_code, attempt)
+            _sleep_backoff(attempt)
+            continue
+        if response.status_code >= 400:
+            logger.warning("sheets request failed status=%s", response.status_code)
+            raise SheetsError(f"spin sheet request failed ({response.status_code})", response.status_code)
+        return response
+    if last_error is not None:
+        raise SheetsError("spin sheet connection failed") from last_error
+    raise SheetsError(f"spin sheet request failed ({last_status})", last_status)
+
+
 def _access_token(scope: str = READ_SCOPE) -> str:
-    global _token, _token_exp, _token_scope
     now = time.time()
-    if _token and _token_scope == scope and now < _token_exp - 60:
-        return _token
+    with _lock:
+        cached = _tokens.get(scope)
+        if cached and now < cached[1] - 60:
+            return cached[0]
     email = _account_email()
     pem = _private_key_pem()
     if not email or not pem:
@@ -108,60 +159,47 @@ def _access_token(scope: str = READ_SCOPE) -> str:
             "assertion": assertion,
         }
     ).encode("ascii")
-    request = urllib.request.Request(
-        TOKEN_URL,
-        data=body,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.load(response)
-    except urllib.error.HTTPError as exc:
-        raise SheetsError(f"google token request failed ({exc.code})", exc.code) from exc
-    except urllib.error.URLError as exc:
-        raise SheetsError("google token connection failed") from exc
+        response = _send(
+            "POST",
+            TOKEN_URL,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            content=body,
+            timeout=30.0,
+        )
+        payload = response.json()
+    except SheetsError as exc:
+        raise SheetsError(f"google token request failed ({exc.status})", exc.status) from exc
+    except json.JSONDecodeError as exc:
+        raise SheetsError("google token response was empty") from exc
     token = str(payload.get("access_token") or "")
     if not token:
         raise SheetsError("google token response was empty")
-    _token = token
-    _token_scope = scope
     try:
-        _token_exp = now + float(payload.get("expires_in") or 3600)
+        expires = now + float(payload.get("expires_in") or 3600)
     except (TypeError, ValueError):
-        _token_exp = now + 3600
-    return _token
+        expires = now + 3600
+    with _lock:
+        _tokens[scope] = (token, expires)
+    return token
 
 
 def reset_token_cache() -> None:
-    global _token, _token_exp, _token_scope
-    _token = ""
-    _token_exp = 0.0
-    _token_scope = ""
+    global _http, _tabs_loaded
+    with _lock:
+        _tokens.clear()
+        _known_tabs.clear()
+        _tabs_loaded = False
+        client = _http
+        _http = None
+    if client is not None:
+        try:
+            client.close()
+        except Exception:
+            pass
 
 
-def get_values(range_a1: str) -> list[list[str]]:
-    """GET one A1 range. Never writes."""
-    sheet_id = _sheet_id()
-    if not sheet_id or not sheets_configured():
-        raise SheetsError("spin sheet is not configured")
-    encoded_id = urllib.parse.quote(sheet_id, safe="")
-    encoded_range = urllib.parse.quote(range_a1, safe="")
-    url = f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}/values/{encoded_range}"
-    request = urllib.request.Request(
-        url,
-        headers={"Authorization": "Bearer " + _access_token(READ_SCOPE)},
-        method="GET",
-    )
-    if request.get_method() != "GET":
-        raise SheetsError("spin sheet helper refused a non-GET request")
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            payload = json.load(response)
-    except urllib.error.HTTPError as exc:
-        raise SheetsError(f"spin sheet read failed ({exc.code})", exc.code) from exc
-    except urllib.error.URLError as exc:
-        raise SheetsError("spin sheet connection failed") from exc
+def _grid_from_payload(payload: object) -> list[list[str]]:
     values = payload.get("values") if isinstance(payload, dict) else None
     if values is None:
         return []
@@ -173,6 +211,27 @@ def get_values(range_a1: str) -> list[list[str]]:
             continue
         grid.append(["" if cell is None else str(cell) for cell in row])
     return grid
+
+
+def get_values(range_a1: str) -> list[list[str]]:
+    """GET one A1 range. Never writes."""
+    sheet_id = _sheet_id()
+    if not sheet_id or not sheets_configured():
+        raise SheetsError("spin sheet is not configured")
+    encoded_id = urllib.parse.quote(sheet_id, safe="")
+    encoded_range = urllib.parse.quote(range_a1, safe="")
+    url = f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}/values/{encoded_range}"
+    response = _send(
+        "GET",
+        url,
+        headers={"Authorization": "Bearer " + _access_token(READ_SCOPE)},
+        timeout=60.0,
+    )
+    try:
+        payload = response.json()
+    except json.JSONDecodeError as exc:
+        raise SheetsError("spin sheet response was not a grid") from exc
+    return _grid_from_payload(payload)
 
 
 def _writable_tab(range_a1: str) -> str:
@@ -189,55 +248,94 @@ def _write_token() -> str:
     return _access_token(WRITE_SCOPE)
 
 
-def ensure_tab(tab: str) -> None:
-    """Create Claims, Admins, or Activity when missing. Other tabs are not changed."""
-    if tab not in WRITABLE_TABS:
-        raise SheetsError("sheet helper refused to create a non-writable tab")
+def _load_tab_titles() -> set[str]:
     sheet_id = _sheet_id()
     if not sheet_id or not sheets_configured():
         raise SheetsError("spin sheet is not configured")
     encoded_id = urllib.parse.quote(sheet_id, safe="")
     meta_url = f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}?fields=sheets.properties.title"
-    request = urllib.request.Request(
+    response = _send(
+        "GET",
         meta_url,
         headers={"Authorization": "Bearer " + _write_token()},
-        method="GET",
+        timeout=30.0,
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.load(response)
-    except urllib.error.HTTPError as exc:
-        raise SheetsError(f"spin sheet metadata read failed ({exc.code})", exc.code) from exc
-    except urllib.error.URLError as exc:
-        raise SheetsError("spin sheet connection failed") from exc
-    titles = []
+        payload = response.json()
+    except json.JSONDecodeError as exc:
+        raise SheetsError("spin sheet metadata read failed") from exc
+    titles: set[str] = set()
     for sheet in payload.get("sheets") or []:
         title = ((sheet or {}).get("properties") or {}).get("title")
         if title:
-            titles.append(str(title))
-    if tab in titles:
-        return
+            titles.add(str(title))
+    return titles
+
+
+def _create_tab(tab: str) -> None:
+    sheet_id = _sheet_id()
+    encoded_id = urllib.parse.quote(sheet_id, safe="")
     body = json.dumps({"requests": [{"addSheet": {"properties": {"title": tab}}}]}).encode("utf-8")
-    create = urllib.request.Request(
+    _send(
+        "POST",
         f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}:batchUpdate",
-        data=body,
         headers={
             "Authorization": "Bearer " + _write_token(),
             "Content-Type": "application/json",
         },
-        method="POST",
+        content=body,
+        timeout=30.0,
     )
-    try:
-        with urllib.request.urlopen(create, timeout=30) as response:
-            response.read()
-    except urllib.error.HTTPError as exc:
-        raise SheetsError(f"{tab} tab create failed ({exc.code})", exc.code) from exc
-    except urllib.error.URLError as exc:
-        raise SheetsError("spin sheet connection failed") from exc
+
+
+def ensure_writable_tabs() -> None:
+    """Check Claims, Admins, and Activity once and create any that are missing."""
+    global _tabs_loaded
+    if not sheets_configured():
+        return
+    with _lock:
+        if _tabs_loaded and WRITABLE_TABS <= _known_tabs:
+            return
+    titles = _load_tab_titles()
+    for tab in WRITABLE_TABS:
+        if tab not in titles:
+            _create_tab(tab)
+            titles.add(tab)
+    with _lock:
+        _known_tabs.update(titles)
+        _tabs_loaded = True
+
+
+def ensure_tab(tab: str) -> None:
+    """Create Claims, Admins, or Activity when missing. Other tabs are not changed."""
+    if tab not in WRITABLE_TABS:
+        raise SheetsError("sheet helper refused to create a non-writable tab")
+    if not sheets_configured():
+        raise SheetsError("spin sheet is not configured")
+    with _lock:
+        if tab in _known_tabs:
+            return
+        loaded = _tabs_loaded
+    if not loaded:
+        ensure_writable_tabs()
+        with _lock:
+            if tab in _known_tabs:
+                return
+    titles = _load_tab_titles()
+    if tab not in titles:
+        _create_tab(tab)
+        titles.add(tab)
+    with _lock:
+        _known_tabs.update(titles)
 
 
 def ensure_claims_tab() -> None:
     ensure_tab(CLAIMS_TAB)
+
+
+def mark_tab_missing(tab: str) -> None:
+    with _lock:
+        _known_tabs.discard(tab)
 
 
 def put_tab_values(tab: str, grid: list[list[str]]) -> None:
@@ -255,22 +353,16 @@ def put_tab_values(tab: str, grid: list[list[str]]) -> None:
         "?valueInputOption=RAW"
     )
     body = json.dumps({"range": range_a1, "majorDimension": "ROWS", "values": grid}).encode("utf-8")
-    request = urllib.request.Request(
+    _send(
+        "PUT",
         url,
-        data=body,
         headers={
             "Authorization": "Bearer " + _write_token(),
             "Content-Type": "application/json",
         },
-        method="PUT",
+        content=body,
+        timeout=60.0,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            response.read()
-    except urllib.error.HTTPError as exc:
-        raise SheetsError(f"{tab} sheet write failed ({exc.code})", exc.code) from exc
-    except urllib.error.URLError as exc:
-        raise SheetsError("spin sheet connection failed") from exc
 
 
 def put_claims_values(grid: list[list[str]]) -> None:
@@ -282,6 +374,8 @@ def append_tab_values(tab: str, rows: list[list[str]]) -> None:
     """Append rows to a writable tab. Entries and every other spin tab stay read-only."""
     if tab not in WRITABLE_TABS:
         raise SheetsError("sheet writer refused a non-writable tab")
+    if not rows:
+        return
     range_a1 = f"{tab}!A1"
     sheet_id = _sheet_id()
     if not sheet_id or not sheets_configured():
@@ -293,19 +387,13 @@ def append_tab_values(tab: str, rows: list[list[str]]) -> None:
         "?valueInputOption=RAW&insertDataOption=INSERT_ROWS"
     )
     body = json.dumps({"range": range_a1, "majorDimension": "ROWS", "values": rows}).encode("utf-8")
-    request = urllib.request.Request(
+    _send(
+        "POST",
         url,
-        data=body,
         headers={
             "Authorization": "Bearer " + _write_token(),
             "Content-Type": "application/json",
         },
-        method="POST",
+        content=body,
+        timeout=60.0,
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            response.read()
-    except urllib.error.HTTPError as exc:
-        raise SheetsError(f"{tab} sheet append failed ({exc.code})", exc.code) from exc
-    except urllib.error.URLError as exc:
-        raise SheetsError("spin sheet connection failed") from exc

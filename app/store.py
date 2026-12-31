@@ -15,8 +15,8 @@ logger = logging.getLogger(__name__)
 
 SGT = ZoneInfo("Asia/Singapore")
 DEFAULT_INTERVAL = 600
-CHECK_SECONDS = 300
-REFRESH_HOUR = 20
+REFRESH_HOUR = 19
+REFRESH_WEEKDAY = 0  # Monday
 _MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 _RANGE = re.compile(r"\((\d{1,2})(?:\s+([A-Za-z]{3}))?\s*[-\u2013]\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})\)")
 _SINGLE = re.compile(r"\((\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})\)")
@@ -51,16 +51,34 @@ def event_days_from_names(names) -> set[date]:
     return days
 
 
+def next_monday_refresh(now: datetime | None = None) -> datetime:
+    """Next Monday 19:00 Asia/Singapore strictly after `now`."""
+    local = (now or datetime.now(SGT)).astimezone(SGT)
+    days_ahead = (REFRESH_WEEKDAY - local.weekday()) % 7
+    candidate = datetime.combine(local.date() + timedelta(days=days_ahead), time(REFRESH_HOUR), SGT)
+    if candidate <= local:
+        candidate += timedelta(days=7)
+    return candidate
+
+
+def last_monday_refresh(now: datetime | None = None) -> datetime:
+    """Most recent Monday 19:00 Asia/Singapore that is not in the future."""
+    return next_monday_refresh(now) - timedelta(days=7)
+
+
+def seconds_until_next_monday_refresh(now: datetime | None = None) -> float:
+    local = (now or datetime.now(SGT)).astimezone(SGT)
+    wait = (next_monday_refresh(local) - local).total_seconds()
+    return max(0.0, wait)
+
+
 def latest_due_slot(days: set[date], now: datetime) -> datetime | None:
-    """Most recent 8pm SGT slot on an event day (or day after) that is not in the future."""
-    local = now.astimezone(SGT)
-    for back in range(0, 60):
-        day = local.date() - timedelta(days=back)
-        if day in days:
-            slot = datetime.combine(day, time(REFRESH_HOUR), SGT)
-            if slot <= local:
-                return slot
-    return None
+    """Most recent Monday 19:00 SGT slot that is not in the future.
+
+    `days` is unused; it remains so older callers keep working.
+    """
+    del days
+    return last_monday_refresh(now)
 
 
 def _load_event_days() -> set[date]:
@@ -87,6 +105,8 @@ class WinnerStore:
         self.loaded = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._refresh_lock = threading.Lock()
+        self.refreshing = False
         self.event_days: set[date] = set()
 
     def snapshot(self) -> tuple[list[dict[str, str]], datetime | None, str | None, bool]:
@@ -101,29 +121,40 @@ class WinnerStore:
             self.loaded = True
 
     def refresh(self) -> bool:
-        try:
-            rows = load_all()
-        except Exception as exc:
-            logger.exception("refresh failed")
+        with self._refresh_lock:
             with self._lock:
-                self.last_error = exc.__class__.__name__
-            return False
-        try:
-            days = _load_event_days()
-        except Exception:
-            logger.warning("could not load event days; keeping previous schedule")
-            days = None
-        row_days = event_days_from_names(row.get("event") for row in rows)
-        with self._lock:
-            if days is not None:
-                self.event_days = days | row_days
-            else:
-                self.event_days = set(self.event_days) | row_days
-            self.rows = rows
-            self.updated_at = datetime.now(SGT)
-            self.last_error = None
-            self.loaded = True
-        return True
+                self.refreshing = True
+            try:
+                try:
+                    rows = load_all()
+                except Exception as exc:
+                    logger.exception("refresh failed")
+                    with self._lock:
+                        self.last_error = exc.__class__.__name__
+                    return False
+                try:
+                    days = _load_event_days()
+                except Exception:
+                    logger.warning("could not load event days; keeping previous schedule")
+                    days = None
+                row_days = event_days_from_names(row.get("event") for row in rows)
+                with self._lock:
+                    if days is not None:
+                        self.event_days = days | row_days
+                    else:
+                        self.event_days = set(self.event_days) | row_days
+                    self.rows = rows
+                    self.updated_at = datetime.now(SGT)
+                    self.last_error = None
+                    self.loaded = True
+                return True
+            finally:
+                with self._lock:
+                    self.refreshing = False
+
+    def refresh_in_background(self) -> None:
+        thread = threading.Thread(target=self.refresh, name="winner-refresh-now", daemon=True)
+        thread.start()
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -147,23 +178,26 @@ class WinnerStore:
 
     def due(self, now: datetime | None = None) -> bool:
         with self._lock:
-            days, updated, loaded = set(self.event_days), self.updated_at, self.loaded
+            updated, loaded = self.updated_at, self.loaded
         if not loaded or updated is None:
             return True
-        slot = latest_due_slot(days, now or datetime.now(SGT))
-        return slot is not None and updated < slot
+        slot = last_monday_refresh(now or datetime.now(SGT))
+        return updated < slot
 
     def _loop(self) -> None:
-        # Load once at startup (the free instance keeps data only in memory),
-        # then pull again only at 8pm SGT on event days and the day after each event.
-        self.refresh()
+        # Load once at startup (the free instance keeps data only in memory).
+        # Pages keep serving the last snapshot while this pull runs.
+        if self.due():
+            self.refresh()
         if os.environ.get("REFRESH_INTERVAL_SECONDS"):
             while not self._stop.wait(self._interval()):
                 self.refresh()
             return
-        while not self._stop.wait(CHECK_SECONDS):
-            if self.due():
-                self.refresh()
+        while not self._stop.is_set():
+            wait = seconds_until_next_monday_refresh()
+            if self._stop.wait(wait):
+                return
+            self.refresh()
 
 
 store = WinnerStore()

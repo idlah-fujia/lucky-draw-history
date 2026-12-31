@@ -362,23 +362,16 @@ def test_sheets_get_is_read_only(monkeypatch):
     class Response:
         def __init__(self, payload):
             self._payload = payload
+            self.status_code = 200
 
-        def read(self):
-            return json.dumps(self._payload).encode("utf-8")
+        def json(self):
+            return self._payload
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    def urlopen(request, timeout=0):
-        method = request.get_method()
-        url = request.full_url
-        seen.append({"method": method, "url": url, "host": request.host})
+    def send(method, url, *, headers, content=None, timeout=0):
+        seen.append({"method": method, "url": url, "host": urllib.parse.urlparse(url).hostname})
         if "oauth2.googleapis.com/token" in url:
             assert method == "POST"
-            body = request.data.decode("ascii")
+            body = (content or b"").decode("ascii")
             assert "assertion=" in body
             assertion = urllib.parse.unquote(body.split("assertion=", 1)[1])
             payload = assertion.split(".")[1]
@@ -390,11 +383,15 @@ def test_sheets_get_is_read_only(monkeypatch):
         assert method == "GET"
         assert url.startswith("https://sheets.googleapis.com/v4/spreadsheets/sheet-fixture-id/values/")
         assert "tok" not in url
+        assert headers.get("Authorization") == "Bearer tok"
         return Response({"values": [["id"], ["e1"]]})
 
-    monkeypatch.setattr("app.sheets.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("app.sheets._send", send)
     assert get_values("Entries!A1:AZ") == [["id"], ["e1"]]
     assert [item["method"] for item in seen] == ["POST", "GET"]
+    seen.clear()
+    assert get_values("Entries!A1:AZ") == [["id"], ["e1"]]
+    assert [item["method"] for item in seen] == ["GET"]
     reset_token_cache()
 
 
@@ -409,22 +406,15 @@ def test_claims_write_uses_write_scope_and_claims_tab_only(monkeypatch):
     class Response:
         def __init__(self, payload):
             self._payload = payload
+            self.status_code = 200
 
-        def read(self):
-            return json.dumps(self._payload).encode("utf-8")
+        def json(self):
+            return self._payload
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    def urlopen(request, timeout=0):
-        method = request.get_method()
-        url = request.full_url
+    def send(method, url, *, headers, content=None, timeout=0):
         seen.append({"method": method, "url": url})
         if "oauth2.googleapis.com/token" in url:
-            body = request.data.decode("ascii")
+            body = (content or b"").decode("ascii")
             assertion = urllib.parse.unquote(body.split("assertion=", 1)[1])
             payload = assertion.split(".")[1]
             padded = payload + "=" * (-len(payload) % 4)
@@ -434,9 +424,10 @@ def test_claims_write_uses_write_scope_and_claims_tab_only(monkeypatch):
         assert method == "PUT"
         assert "/values/Claims" in urllib.parse.unquote(url)
         assert "Entries" not in url
+        assert headers.get("Authorization") == "Bearer write-tok"
         return Response({"updatedRange": "Claims!A1"})
 
-    monkeypatch.setattr("app.sheets.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("app.sheets._send", send)
     put_claims_values([["claim_id"], ["clm_1"]])
     assert [item["method"] for item in seen] == ["POST", "PUT"]
     reset_token_cache()

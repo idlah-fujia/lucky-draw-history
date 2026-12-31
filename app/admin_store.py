@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -29,6 +31,13 @@ ADMIN_COLUMNS = [
 SGT = ZoneInfo("Asia/Singapore")
 LOCK_AFTER = 5
 LOCK_MINUTES = 15
+CACHE_TTL_SECONDS = 10 * 60
+FAIL_COOLDOWN_SECONDS = 30
+
+_cache_lock = threading.Lock()
+_cache_rows: list[dict[str, str]] | None = None
+_cache_at = 0.0
+_cache_failed_at = 0.0
 
 
 def _now() -> str:
@@ -59,18 +68,78 @@ def _row(item: dict[str, str]) -> dict[str, str]:
     return row
 
 
-def list_admins() -> list[dict[str, str]]:
-    seed_owners()
-    if not claims_configured():
-        return [_owner_row(email) for email in owner_emails()]
-    try:
-        grid = claim_backend().admins_grid()
-    except Exception as exc:
-        logger.warning("admin store read failed (%s)", exc.__class__.__name__)
-        return [_owner_row(email) for email in owner_emails()]
+def reset_admin_cache() -> None:
+    global _cache_rows, _cache_at, _cache_failed_at
+    with _cache_lock:
+        _cache_rows = None
+        _cache_at = 0.0
+        _cache_failed_at = 0.0
+
+
+def _store_cache(rows: list[dict[str, str]]) -> None:
+    global _cache_rows, _cache_at, _cache_failed_at
+    with _cache_lock:
+        _cache_rows = [dict(row) for row in rows]
+        _cache_at = time.time()
+        _cache_failed_at = 0.0
+
+
+def _cached_rows() -> list[dict[str, str]] | None:
+    with _cache_lock:
+        if _cache_rows is None:
+            return None
+        return [dict(row) for row in _cache_rows]
+
+
+def _cache_fresh() -> bool:
+    with _cache_lock:
+        if _cache_rows is None:
+            return False
+        return (time.time() - _cache_at) < CACHE_TTL_SECONDS
+
+
+def _load_admins_from_sheet() -> list[dict[str, str]]:
+    grid = claim_backend().admins_grid()
     if not grid:
         return []
     return list_admins_from_grid(grid)
+
+
+def refresh_admin_cache(*, force: bool = False) -> list[dict[str, str]]:
+    """Load the Admins tab into memory. Session checks use this cache only."""
+    global _cache_failed_at
+    if not claims_configured():
+        rows = [_owner_row(email) for email in owner_emails()]
+        _store_cache(rows)
+        return rows
+    if not force and _cache_fresh():
+        cached = _cached_rows()
+        if cached is not None:
+            return cached
+    with _cache_lock:
+        failed_at = _cache_failed_at
+        have_cache = _cache_rows is not None
+    if not force and have_cache and failed_at and (time.time() - failed_at) < FAIL_COOLDOWN_SECONDS:
+        cached = _cached_rows()
+        if cached is not None:
+            return cached
+    try:
+        seed_owners()
+        rows = _load_admins_from_sheet()
+    except Exception as exc:
+        logger.warning("admin store read failed (%s)", exc.__class__.__name__)
+        with _cache_lock:
+            _cache_failed_at = time.time()
+        cached = _cached_rows()
+        if cached is not None:
+            return cached
+        return [_owner_row(email) for email in owner_emails()]
+    _store_cache(rows)
+    return [dict(row) for row in rows]
+
+
+def list_admins() -> list[dict[str, str]]:
+    return refresh_admin_cache()
 
 
 def _owner_row(email: str) -> dict[str, str]:
@@ -97,7 +166,7 @@ def seed_owners() -> None:
         grid = backend.admins_grid()
     except Exception as exc:
         logger.warning("admin owner seed skipped (%s)", exc.__class__.__name__)
-        return
+        raise
     existing = list_admins_from_grid(grid)
     known = {row["email"] for row in existing}
     changed = False
@@ -116,6 +185,8 @@ def seed_owners() -> None:
                     changed = True
     if changed or not grid:
         write_admins(existing)
+    else:
+        _store_cache(existing)
 
 
 def list_admins_from_grid(grid: list[list[str]]) -> list[dict[str, str]]:
@@ -133,8 +204,10 @@ def list_admins_from_grid(grid: list[list[str]]) -> list[dict[str, str]]:
 
 
 def write_admins(rows: list[dict[str, str]]) -> None:
-    grid = [ADMIN_COLUMNS] + [[_row(row).get(key, "") for key in ADMIN_COLUMNS] for row in rows]
+    normalized = [_row(row) for row in rows]
+    grid = [ADMIN_COLUMNS] + [[row.get(key, "") for key in ADMIN_COLUMNS] for row in normalized]
     claim_backend().write_admins(grid)
+    _store_cache(normalized)
 
 
 def find_admin(email: str) -> dict[str, str] | None:

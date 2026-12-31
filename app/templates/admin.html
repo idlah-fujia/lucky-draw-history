@@ -30,7 +30,10 @@
   {% elif total == 0 %}
     <p class="callout">No winner rows are loaded. Add the encrypted history files and Supabase credentials, then refresh.</p>
   {% else %}
-    <p class="count">{{ total }} wins across {{ events|length }} events. Showing {{ rows|length }}.</p>
+    <p class="count">{{ total }} wins across {{ events|length }} events. Showing {{ rows|length }} of {{ matched }} matching.</p>
+    {% if refreshing %}
+      <p class="callout">A refresh is running. This page is the last successful snapshot.</p>
+    {% endif %}
     <form method="get" action="/admin" class="filters">
       <div>
         <label for="q">Search</label>
@@ -49,6 +52,15 @@
     </form>
     {% if rows %}
       {% include "table.html" %}
+      <div class="pager">
+        {% if page > 1 %}
+          <a class="button-link secondary" href="/admin?{{ page_query }}{% if page_query %}&{% endif %}page={{ page - 1 }}">Previous</a>
+        {% endif %}
+        <p class="meta">Page {{ page }} of {{ pages }}</p>
+        {% if page < pages %}
+          <a class="button-link secondary" href="/admin?{{ page_query }}{% if page_query %}&{% endif %}page={{ page + 1 }}">Next</a>
+        {% endif %}
+      </div>
     {% else %}
       <p class="callout">No rows match this search.</p>
     {% endif %}

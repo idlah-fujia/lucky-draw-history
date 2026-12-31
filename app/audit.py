@@ -62,17 +62,18 @@ def log_admin_action(action: str, role: str) -> None:
     )
 
 
-def log_access(request: Request, status: int, role: str) -> None:
+def log_access(request: Request, status: int, role: str, duration_ms: int = 0) -> None:
     path = request.scope.get("path", request.url.path)
     method = request.method
     logged_path = public_path(path)
     logger.info(
-        "ts=%s event=%s role=%s method=%s path=%s status=%s ip=%s",
+        "ts=%s event=%s role=%s method=%s path=%s status=%s duration_ms=%s ip=%s",
         datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         event_name(method, logged_path, status),
         role or "anonymous",
         method,
         logged_path,
         status,
+        duration_ms,
         client_ip(request),
     )

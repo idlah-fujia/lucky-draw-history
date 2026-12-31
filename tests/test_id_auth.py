@@ -47,7 +47,7 @@ def test_designer_code_expires_and_locks(client, monkeypatch):
     set_mail_sender(lambda _message: None)
     client.post("/id/login", data={"email": "robin@example.test", "phone": ID_A})
     code = _code_from_mail()
-    monkeypatch.setattr("app.otp.time.time", lambda: 10**12)
+    monkeypatch.setattr("app.otp.time.time", lambda: 2_000_000_000)
     expired = client.post("/id/login/code", data={"code": code}, follow_redirects=False)
     assert expired.status_code == 401
     assert "ldh_id" not in expired.cookies

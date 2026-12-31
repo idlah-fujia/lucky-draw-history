@@ -10,7 +10,7 @@ Winner history is built in memory from three sources:
 
 Designers sign in at `/id/login` with the email and phone saved on the spin sheet. A 6-digit code is emailed only when those details match, and the page always shows the same “code is on its way” message. After sign-in, `/id` lists that designer’s wins. Claim pages at `/claim/{token}` need that designer session; the email link is only a deep link. Admins sign in at `/login` with an email and password. `ADMIN_OWNER_EMAILS` seeds owner accounts. Owners with no password yet use **Forgot password** on `/login` to receive a set-password link. The shared `ADMIN_PASSWORD` break-glass login stays off unless `ADMIN_PASSWORD_LOGIN` is `1`. Submissions are written to a `Claims` tab, admin accounts live on an `Admins` tab, activity is written to an `Activity` tab, and proof files stay off the public site. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
 
-A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, Renocode `lucky_draw[].designer` backfilled from the audit log, or the spin sheet `designer_name`); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The service pulls every configured source when it starts and again at 8pm SGT on event days and the day after. A failed pull keeps the last good list. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
+A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, Renocode `lucky_draw[].designer` backfilled from the audit log, or the spin sheet `designer_name`); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The winner list is a snapshot: the service pulls every configured source when it starts, again every Monday at 19:00 Asia/Singapore, and when an admin uses **Refresh now**. Pages keep showing the last snapshot while a refresh runs. A failed pull keeps the last good list. Designer claim pages read the spin Entries and Claims tabs from a short cache (about 3 minutes) that is cleared as soon as this app writes a claim. Admin account checks use an in-memory copy of the Admins tab, refreshed after every account write and at least every 10 minutes. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
 
 ## Run locally
 
@@ -59,7 +59,7 @@ Existing rows are kept. Missing new columns are filled on the next write.
 
 `timestamp` (SGT ISO), `actor_type` (`designer` / `admin` / `system`), `actor_email`, `action`, `target`, `result` (`ok` / `failed` / `blocked`), `ip` (hashed), `detail`
 
-The header is created if the tab is empty. Codes, passwords, tokens, full phone numbers, and message bodies are not written. A Sheets failure while logging does not block sign-in or claims.
+The header is created if the tab is empty. Codes, passwords, tokens, full phone numbers, and message bodies are not written. Activity rows are queued and written in batches so a Sheets failure while logging does not block sign-in or claims. Failed writes retry and log the HTTP status code.
 
 ## Manual test checklist
 
@@ -135,6 +135,6 @@ Build command: `pip install -r requirements.txt`
 
 Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log`
 
-Access logs stay on the app logger, which records the path without claim tokens.
+Access logs stay on the app logger, which records the path, status, and duration without claim tokens.
 
 Free instances sleep after a quiet period. The list is rebuilt on the next boot.

@@ -36,9 +36,12 @@ from fastapi.testclient import TestClient
 
 from app.csrf import CSRF_COOKIE, CSRF_FIELD
 from app.main import app
+from app.activity import reset_activity_queue
+from app.admin_store import reset_admin_cache
 from app.claim_mail import reset_mailer
-from app.claim_sheet import reset_claim_backend
+from app.claim_sheet import reset_claim_backend, reset_claim_cache
 from app.claim_storage import reset_proof_store
+from app.sheets import reset_token_cache
 from app.ratelimit import (
     claim_ip_limiter,
     claim_token_limiter,
@@ -118,10 +121,18 @@ def client():
     otp_email_limiter.reset()
     otp_phone_limiter.reset()
     reset_claim_backend()
+    reset_claim_cache()
+    reset_admin_cache()
+    reset_activity_queue()
     reset_proof_store()
     reset_mailer()
+    reset_token_cache()
     with TestClient(app) as test_client:
         yield attach_csrf(test_client)
     reset_claim_backend()
+    reset_claim_cache()
+    reset_admin_cache()
+    reset_activity_queue()
     reset_proof_store()
     reset_mailer()
+    reset_token_cache()
