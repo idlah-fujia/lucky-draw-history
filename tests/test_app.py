@@ -153,11 +153,20 @@ def test_refresh_keeps_last_good_rows(client, monkeypatch):
 
     monkeypatch.setattr("app.store.load_all", boom)
     client.post("/admin/login", data={"password": "test-admin-password"})
-    response = client.post("/admin/refresh", follow_redirects=True)
-    assert response.status_code == 200
-    assert "RuntimeError" in response.text
-    assert "Pat Lee" in response.text
-    assert "Jo Tan" in response.text
+    response = client.post("/admin/refresh", follow_redirects=False)
+    assert response.status_code == 303
+    from app.store import store
+    import time
+
+    for _ in range(50):
+        if store.last_error == "RuntimeError" and not store.refreshing:
+            break
+        time.sleep(0.05)
+    page = client.get("/admin")
+    assert page.status_code == 200
+    assert "RuntimeError" in page.text
+    assert "Pat Lee" in page.text
+    assert "Jo Tan" in page.text
 
 
 def test_rows_constant_is_used():

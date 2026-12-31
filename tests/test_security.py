@@ -79,11 +79,16 @@ def test_docs_are_disabled(client, path):
 
 
 def test_public_paths_carry_headers_and_no_data(client):
-    for path in ["/login", "/admin/login", "/healthz", "/robots.txt", "/static/style.css", "/favicon.ico"]:
+    for path in ["/login", "/admin/login", "/healthz", "/robots.txt", "/favicon.ico"]:
         response = client.get(path)
         assert response.status_code in (200, 204), path
         assert_headers(response)
         assert_no_data(response)
+    css = client.get("/static/style.css")
+    assert css.status_code == 200
+    assert "max-age=" in (css.headers.get("cache-control") or "")
+    assert css.headers.get("x-robots-tag") == "noindex, nofollow"
+    assert_no_data(css)
     assert client.get("/healthz").json() == {"ok": True}
     assert "Disallow: /" in client.get("/robots.txt").text
 
@@ -448,6 +453,7 @@ def test_audit_log_records_access_without_pii(client, caplog):
     assert "password" not in text.lower()
     assert "ldh_session" not in text
     assert "q=Pat" not in text
+    assert "duration_ms=" in text
 
 
 def test_cf_connecting_ip_is_ignored_until_flag_enabled(client, monkeypatch):

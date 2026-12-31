@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.gzip import GZipMiddleware
 
-from app.activity import activity_csv, filter_activity, list_activity, log_activity, paginate
+from app.activity import (
+    activity_csv,
+    filter_activity,
+    list_activity,
+    log_activity,
+    paginate,
+    start_activity_worker,
+    stop_activity_worker,
+)
 from app.admin_session import ADMIN_COOKIE, ADMIN_MAX_AGE, issue_admin_session, read_admin_session
 from app.admin_store import (
     active_admin,
@@ -60,6 +71,7 @@ from app.session import (
     read_phone_token,
     session_role,
 )
+from app.sheets import ensure_writable_tabs, sheets_configured
 from app.store import format_sgt, store
 
 logger = logging.getLogger(__name__)
@@ -110,6 +122,8 @@ LOGIN_PATHS = {
 }
 ADMIN_PATHS = {"/admin", "/admin/", "/admin/refresh"}
 STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+ADMIN_PAGE_SIZE = 100
+STATIC_MAX_AGE = 365 * 24 * 60 * 60
 
 
 @asynccontextmanager
@@ -119,14 +133,43 @@ async def lifespan(_app: FastAPI):
         logger.error("admin sign-in is not configured; history pages stay locked (fail closed)")
     if os.environ.get("SKIP_STARTUP_REFRESH") != "1":
         store.start()
+    start_activity_worker()
+    if sheets_configured():
+        try:
+            ensure_writable_tabs()
+        except Exception as exc:
+            logger.warning("sheet tab check failed (%s)", exc.__class__.__name__)
+        try:
+            from app.admin_store import refresh_admin_cache
+
+            refresh_admin_cache(force=True)
+        except Exception as exc:
+            logger.warning("admin cache warmup failed (%s)", exc.__class__.__name__)
     yield
+    stop_activity_worker()
     store.stop()
 
 
+def _static_version() -> str:
+    digest = hashlib.sha256()
+    static_dir = BASE / "static"
+    for name in ("style.css", "favicon.svg"):
+        path = static_dir / name
+        try:
+            digest.update(path.read_bytes())
+        except OSError:
+            digest.update(name.encode("utf-8"))
+    return digest.hexdigest()[:12]
+
+
+STATIC_VERSION = _static_version()
+
 app = FastAPI(title="Lucky Draw History", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 app.include_router(claim_router)
 app.include_router(id_router)
+templates.env.globals["static_version"] = STATIC_VERSION
 
 
 def _secure(request: Request) -> bool:
@@ -171,6 +214,7 @@ def _render(request: Request, name: str, status_code: int = 200, **context):
     account = _admin_account(request) or {}
     context.setdefault("admin_role", account.get("role") or "")
     context.setdefault("claim_layout", False)
+    context.setdefault("static_version", STATIC_VERSION)
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
@@ -247,8 +291,16 @@ def _harden(response: Response, request: Request | None = None) -> Response:
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
     )
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Pragma"] = "no-cache"
+    path = ""
+    if request is not None:
+        path = request.scope.get("path", request.url.path)
+    if path.startswith("/static/"):
+        response.headers["Cache-Control"] = f"public, max-age={STATIC_MAX_AGE}, immutable"
+        if "Pragma" in response.headers:
+            del response.headers["Pragma"]
+    else:
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if request is not None and _secure(request):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -268,7 +320,11 @@ def _harden(response: Response, request: Request | None = None) -> Response:
 
 def _finish(request: Request, response: Response) -> Response:
     hardened = _harden(response, request)
-    log_access(request, hardened.status_code, _request_role(request) or "anonymous")
+    started = getattr(request.state, "started_at", None)
+    duration_ms = 0
+    if isinstance(started, float):
+        duration_ms = int((time.perf_counter() - started) * 1000)
+    log_access(request, hardened.status_code, _request_role(request) or "anonymous", duration_ms=duration_ms)
     return hardened
 
 
@@ -320,6 +376,7 @@ def _admin_forbidden(request: Request) -> Response:
 async def require_sign_in(request: Request, call_next):
     # Runs before routing, so no handler, static file, or error page can send data first.
     path = request.scope.get("path", request.url.path)
+    request.state.started_at = time.perf_counter()
     _csrf_token(request)
     if path in DOCS_PATHS:
         return _finish(request, PlainTextResponse("Not found", status_code=404))
@@ -390,6 +447,25 @@ def _matches_query(row: dict[str, str], query: str) -> bool:
     if not number:
         return False
     return number in phone_tokens(row.get("id_number", "")) | phone_tokens(row.get("homeowner_number", ""))
+
+
+def _admin_page_query(query: str, event: str, page: int) -> str:
+    params = {}
+    if query:
+        params["q"] = query
+    if event:
+        params["event"] = event
+    if page > 1:
+        params["page"] = str(page)
+    return urlencode(params)
+
+
+def _paginate_rows(rows: list[dict[str, str]], page: int, size: int = ADMIN_PAGE_SIZE) -> tuple[list[dict[str, str]], int, int]:
+    total = len(rows)
+    pages = max(1, (total + size - 1) // size) if total else 1
+    current = min(max(page, 1), pages)
+    start = (current - 1) * size
+    return rows[start : start + size], current, pages
 
 
 def _filter_rows(rows: list[dict[str, str]], *, phone: str | None, query: str, event: str) -> list[dict[str, str]]:
@@ -741,15 +817,17 @@ def results(request: Request, q: str = ""):
 
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin(request: Request, q: str = "", event: str = ""):
+def admin(request: Request, q: str = "", event: str = "", page: int = 1):
     rows, updated, last_error, loaded = store.snapshot()
     options = _event_options(rows)
     visible = _filter_rows(rows, phone=None, query=q, event=event)
+    page_rows, current, pages = _paginate_rows(visible, page)
     return _render(
         request,
         "admin.html",
         title="Admin \u00b7 Lucky Draw History",
-        rows=visible,
+        rows=page_rows,
+        matched=len(visible),
         total=len(rows),
         query=q,
         event=event,
@@ -758,6 +836,10 @@ def admin(request: Request, q: str = "", event: str = ""):
         updated=format_sgt(updated),
         last_error=last_error,
         loaded=loaded,
+        page=current,
+        pages=pages,
+        page_query=_admin_page_query(q, event, 0),
+        refreshing=store.refreshing,
     )
 
 
@@ -1008,7 +1090,9 @@ def admin_refresh(request: Request, csrf_token: str = Form("")):
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
-    store.refresh()
+    # Keep serving the last snapshot. The pull runs in the background so this
+    # click and later page loads do not wait on Sheets or Supabase.
+    store.refresh_in_background()
     return RedirectResponse("/admin", status_code=303)
 
 

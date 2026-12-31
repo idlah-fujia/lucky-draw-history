@@ -92,7 +92,7 @@ def test_set_password_link_is_single_use_and_expires(client, monkeypatch):
     client.post("/login", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
     client.post("/admin/accounts/reset", data={"email": ADMIN}, follow_redirects=False)
     expired_token = _token_from_mail()
-    monkeypatch.setattr("app.reset_token.time.time", lambda: 10**12)
+    monkeypatch.setattr("app.reset_token.time.time", lambda: 2_000_000_000)
     expired = client.get(f"/login/set-password?token={expired_token}")
     assert "not valid" in expired.text
     assert RESET_TTL == 24 * 60 * 60

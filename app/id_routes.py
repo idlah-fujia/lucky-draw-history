@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.activity import log_activity
 from app.claim_mail import send_email
-from app.claim_sheet import claim_by_code, find_designer, list_entries
+from app.claim_sheet import claims_by_code, find_designer, list_entries
 from app.claim_token import claims_available, issue_claim_token
 from app.claims import entry_is_claimable, public_win, status_view
 from app.identity import mask_phone, normalize_designer_phone, normalize_email
@@ -205,17 +205,18 @@ def id_dashboard(request: Request):
         entries = list_entries()
     except Exception:
         entries = []
+    try:
+        claims = claims_by_code()
+    except Exception:
+        claims = {}
     for entry in entries:
         if not designer_owns(entry, designer):
             continue
-        if not entry_is_claimable(entry) and not claim_by_code(entry.get("code", "")):
+        code = "".join((entry.get("code") or "").split()).upper()
+        claim = claims.get(code)
+        if not entry_is_claimable(entry) and not claim:
             continue
         win = public_win(entry)
-        claim = None
-        try:
-            claim = claim_by_code(entry.get("code", ""))
-        except Exception:
-            claim = None
         status = ""
         claim_url = ""
         if claim and claim.get("status") != "reopened":

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,9 @@ CLAIM_COLUMNS = [
 ]
 
 _backend: "ClaimBackend | None" = None
+CLAIM_CACHE_TTL_SECONDS = 180
+_grid_lock = threading.Lock()
+_grid_cache: dict[str, tuple[float, list[list[str]]]] = {}
 
 
 class ClaimSheetError(Exception):
@@ -69,6 +74,10 @@ class ClaimBackend:
 
     def append_activity(self, row: list[str]) -> None:
         raise ClaimSheetError("activity store is read-only")
+
+    def append_activity_rows(self, rows: list[list[str]]) -> None:
+        for row in rows:
+            self.append_activity(row)
 
 
 class MemoryClaimBackend(ClaimBackend):
@@ -106,13 +115,19 @@ class MemoryClaimBackend(ClaimBackend):
         return [list(row) for row in self.activity]
 
     def append_activity(self, row: list[str]) -> None:
+        self.append_activity_rows([row])
+
+    def append_activity_rows(self, rows: list[list[str]]) -> None:
         from app.activity import ACTIVITY_COLUMNS
 
+        if not rows:
+            return
         if not self.activity:
             self.activity = [list(ACTIVITY_COLUMNS)]
         elif [str(cell).strip().lower() for cell in self.activity[0]] != ACTIVITY_COLUMNS:
             self.activity[0] = list(ACTIVITY_COLUMNS)
-        self.activity.append(list(row))
+        for row in rows:
+            self.activity.append(list(row))
 
 
 class FileClaimBackend(MemoryClaimBackend):
@@ -148,6 +163,10 @@ class FileClaimBackend(MemoryClaimBackend):
         super().append_activity(row)
         self._persist()
 
+    def append_activity_rows(self, rows: list[list[str]]) -> None:
+        super().append_activity_rows(rows)
+        self._persist()
+
 
 class GoogleClaimBackend(ClaimBackend):
     def entries_grid(self) -> list[list[str]]:
@@ -156,47 +175,36 @@ class GoogleClaimBackend(ClaimBackend):
     def events_grid(self) -> list[list[str]]:
         return sheets.get_values(EVENTS_RANGE)
 
-    def claims_grid(self) -> list[list[str]]:
-        sheets.ensure_claims_tab()
+    def _read_writable(self, tab: str, range_a1: str) -> list[list[str]]:
         try:
-            return sheets.get_values(CLAIMS_RANGE)
+            return sheets.get_values(range_a1)
         except sheets.SheetsError as exc:
             if exc.status == 400:
-                sheets.ensure_claims_tab()
-                return sheets.get_values(CLAIMS_RANGE)
+                sheets.mark_tab_missing(tab)
+                sheets.ensure_tab(tab)
+                return sheets.get_values(range_a1)
             raise
 
+    def claims_grid(self) -> list[list[str]]:
+        return self._read_writable(CLAIMS_TAB, CLAIMS_RANGE)
+
     def write_claims(self, grid: list[list[str]]) -> None:
-        sheets.ensure_claims_tab()
+        sheets.ensure_tab(CLAIMS_TAB)
         sheets.put_claims_values(grid)
 
     def admins_grid(self) -> list[list[str]]:
-        sheets.ensure_tab("Admins")
-        try:
-            return sheets.get_values("Admins!A1:Z")
-        except sheets.SheetsError as exc:
-            if exc.status == 400:
-                sheets.ensure_tab("Admins")
-                return sheets.get_values("Admins!A1:Z")
-            raise
+        return self._read_writable("Admins", "Admins!A1:Z")
 
     def write_admins(self, grid: list[list[str]]) -> None:
         sheets.ensure_tab("Admins")
         sheets.put_tab_values("Admins", grid)
 
     def activity_grid(self) -> list[list[str]]:
-        sheets.ensure_tab("Activity")
-        try:
-            grid = sheets.get_values("Activity!A1:Z")
-        except sheets.SheetsError as exc:
-            if exc.status == 400:
-                sheets.ensure_tab("Activity")
-                grid = sheets.get_values("Activity!A1:Z")
-            else:
-                raise
+        grid = self._read_writable("Activity", "Activity!A1:Z")
         from app.activity import ACTIVITY_COLUMNS
 
         if not grid:
+            sheets.ensure_tab("Activity")
             sheets.put_tab_values("Activity", [ACTIVITY_COLUMNS])
             return [ACTIVITY_COLUMNS]
         header = [str(cell).strip().lower() for cell in grid[0]]
@@ -206,23 +214,64 @@ class GoogleClaimBackend(ClaimBackend):
         return grid
 
     def append_activity(self, row: list[str]) -> None:
+        self.append_activity_rows([row])
+
+    def append_activity_rows(self, rows: list[list[str]]) -> None:
         from app.activity import ACTIVITY_COLUMNS
 
-        grid = self.activity_grid()
-        if not grid:
-            sheets.put_tab_values("Activity", [ACTIVITY_COLUMNS, row])
+        if not rows:
             return
-        sheets.append_tab_values("Activity", [row])
+        sheets.ensure_tab("Activity")
+        grid = self._read_writable("Activity", "Activity!A1:A1")
+        if not grid:
+            sheets.put_tab_values("Activity", [ACTIVITY_COLUMNS] + [list(row) for row in rows])
+            return
+        sheets.append_tab_values("Activity", [list(row) for row in rows])
+
+
+def reset_claim_cache() -> None:
+    with _grid_lock:
+        _grid_cache.clear()
+
+
+def invalidate_claim_cache(*kinds: str) -> None:
+    with _grid_lock:
+        if not kinds:
+            _grid_cache.clear()
+            return
+        for kind in kinds:
+            _grid_cache.pop(kind, None)
+
+
+def _cached_grid(kind: str, loader) -> list[list[str]]:
+    now = time.time()
+    with _grid_lock:
+        hit = _grid_cache.get(kind)
+        if hit and now - hit[0] < CLAIM_CACHE_TTL_SECONDS:
+            return [list(row) for row in hit[1]]
+    grid = loader()
+    copied = [list(row) for row in grid]
+    with _grid_lock:
+        _grid_cache[kind] = (time.time(), copied)
+    return [list(row) for row in copied]
 
 
 def reset_claim_backend() -> None:
     global _backend
     _backend = None
+    reset_claim_cache()
+    from app.admin_store import reset_admin_cache
+
+    reset_admin_cache()
 
 
 def set_claim_backend(backend: ClaimBackend | None) -> None:
     global _backend
     _backend = backend
+    reset_claim_cache()
+    from app.admin_store import reset_admin_cache
+
+    reset_admin_cache()
 
 
 def claim_backend() -> ClaimBackend:
@@ -249,7 +298,7 @@ def _cell(row: list[str], columns: dict[str, int], name: str) -> str:
 
 def list_entries() -> list[dict[str, str]]:
     backend = claim_backend()
-    grid = backend.entries_grid()
+    grid = _cached_grid("entries", backend.entries_grid)
     if not grid:
         return []
     columns = _header_map(grid[0])
@@ -284,7 +333,7 @@ def find_designer(email: str, phone: str) -> dict[str, str] | None:
 
 def find_entry_by_code(code: str) -> dict[str, str] | None:
     backend = claim_backend()
-    grid = backend.entries_grid()
+    grid = _cached_grid("entries", backend.entries_grid)
     if not grid:
         return None
     columns = _header_map(grid[0])
@@ -307,7 +356,8 @@ def find_entry_by_code(code: str) -> dict[str, str] | None:
 
 
 def event_meta_for(entry: dict[str, str]) -> dict[str, str]:
-    events = parse_events_grid(claim_backend().events_grid())
+    backend = claim_backend()
+    events = parse_events_grid(_cached_grid("events", backend.events_grid))
     return events.get(entry.get("event_slug", ""), {})
 
 
@@ -316,7 +366,8 @@ def _claim_from_row(row: list[str], columns: dict[str, int]) -> dict[str, str]:
 
 
 def list_claims() -> list[dict[str, str]]:
-    grid = claim_backend().claims_grid()
+    backend = claim_backend()
+    grid = _cached_grid("claims", backend.claims_grid)
     if not grid:
         return []
     columns = _header_map(grid[0])
@@ -330,13 +381,18 @@ def list_claims() -> list[dict[str, str]]:
     return rows
 
 
+def claims_by_code() -> dict[str, dict[str, str]]:
+    found: dict[str, dict[str, str]] = {}
+    for item in list_claims():
+        key = "".join(item.get("spin_code", "").split()).upper()
+        if key:
+            found[key] = item
+    return found
+
+
 def claim_by_code(code: str) -> dict[str, str] | None:
     wanted = "".join((code or "").split()).upper()
-    found = None
-    for item in list_claims():
-        if "".join(item.get("spin_code", "").split()).upper() == wanted:
-            found = item
-    return found
+    return claims_by_code().get(wanted)
 
 
 def claim_by_id(claim_id: str) -> dict[str, str] | None:
@@ -363,6 +419,9 @@ def save_claim(record: dict[str, str]) -> None:
         updated.append({key: record.get(key, "") for key in CLAIM_COLUMNS})
     grid = [CLAIM_COLUMNS] + [[item.get(key, "") for key in CLAIM_COLUMNS] for item in updated]
     claim_backend().write_claims(grid)
+    invalidate_claim_cache("claims")
+    with _grid_lock:
+        _grid_cache["claims"] = (time.time(), [list(row) for row in grid])
 
 
 def claims_configured() -> bool:
