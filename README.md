@@ -8,7 +8,7 @@ Winner history is built in memory from three sources:
 - Supabase REST (`events`, `attendees`, `attendees_rf23_draft_backup`, `audit_log`), read with GET only
 - Sure-Win Spin Google Sheet (`Entries`, plus `Events` for labels), read with GET only when the Google env vars below are set. Missing credentials skip this source. Voided, spam, incomplete, test-event, and `8000xxxx` rows are left out. A spin already listed in Renocode for the same event, homeowner number, and designer number is kept once.
 
-Designers sign in at `/id/login` with the email and phone saved on the spin sheet. A 6-digit code is emailed only when those details match, and the page always shows the same “code is on its way” message. After sign-in, `/id` lists that designer’s wins. Claim pages at `/claim/{token}` need that designer session; the email link is only a deep link. Admins sign in with an emailed code. `ADMIN_OWNER_EMAILS` seeds the owner. `ADMIN_PASSWORD` remains a break-glass owner login unless `ADMIN_PASSWORD_LOGIN` is off. Submissions are written to a `Claims` tab, admin accounts live on an `Admins` tab, and proof files stay off the public site. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
+Designers sign in at `/id/login` with the email and phone saved on the spin sheet. A 6-digit code is emailed only when those details match, and the page always shows the same “code is on its way” message. After sign-in, `/id` lists that designer’s wins. Claim pages at `/claim/{token}` need that designer session; the email link is only a deep link. Admins sign in at `/login` with an email and password. `ADMIN_OWNER_EMAILS` seeds owner accounts. Owners with no password yet use **Forgot password** on `/login` to receive a set-password link. The shared `ADMIN_PASSWORD` break-glass login stays off unless `ADMIN_PASSWORD_LOGIN` is `1`. Submissions are written to a `Claims` tab, admin accounts live on an `Admins` tab, activity is written to an `Activity` tab, and proof files stay off the public site. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
 
 A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, Renocode `lucky_draw[].designer` backfilled from the audit log, or the spin sheet `designer_name`); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The service pulls every configured source when it starts and again at 8pm SGT on event days and the day after. A failed pull keeps the last good list. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
 
@@ -18,14 +18,17 @@ A Designer Name column shows the designer recorded with each win (pre-Renocode `
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
-export ADMIN_PASSWORD="choose-a-password"
+export ADMIN_OWNER_EMAILS="owner@example.com"
 export SESSION_SECRET="choose-a-long-random-string"
+# Optional break-glass. Leave ADMIN_PASSWORD_LOGIN unset to keep it off.
+# export ADMIN_PASSWORD="choose-a-password"
+# export ADMIN_PASSWORD_LOGIN="1"
 export DATA_KEY="base64-32-byte-key"
 export SUPABASE_URL="https://your-project.supabase.co"
 export SUPABASE_SERVICE_ROLE_KEY="service-role-key"
 # Optional. Same names as the spin site. Share the sheet with the service
 # account as Viewer for history reads. Claim writes need Editor, and the
-# service account must be allowed to add the Claims tab.
+# service account must be allowed to add the Claims, Admins, and Activity tabs.
 # export GOOGLE_SHEETS_ID="spreadsheet-id"
 # export GOOGLE_SERVICE_ACCOUNT_EMAIL="reader@….iam.gserviceaccount.com"
 # export GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
@@ -35,7 +38,40 @@ export SUPABASE_SERVICE_ROLE_KEY="service-role-key"
 uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-43123}"
 ```
 
-The app still starts if those variables are missing. Admin sign-in stays closed without `ADMIN_PASSWORD`. Optional `VIEWER_PASSWORD` lets lookup staff sign in without admin pages. Designer phone maps stay empty until `data/designer_constants.json.enc.b64.txt` can be decrypted. Health check: `GET /healthz`.
+The app still starts if those variables are missing. Admin account sign-in needs `ADMIN_OWNER_EMAILS` (or an existing Admins tab) and mail so set-password links can be sent. Optional `VIEWER_PASSWORD` lets lookup staff sign in without admin pages. Designer phone maps stay empty until `data/designer_constants.json.enc.b64.txt` can be decrypted. Health check: `GET /healthz`.
+
+## Admin accounts
+
+1. Set `ADMIN_OWNER_EMAILS` to the owner address or addresses.
+2. Open `/login` and use **Forgot password**. The owner receives a single-use link that expires in 24 hours.
+3. After the password is set, any signed-in admin can open `/admin/accounts` to create another admin, disable or enable an account, or send a reset link. Owner accounts cannot be disabled.
+4. `/admin/activity` lists designer, admin, and system events. `/admin/account` lets an admin change their own password.
+
+Passwords are stored only as scrypt hashes. Reset and invite emails never include a password. `/login/code` and `/admin/login/code` redirect to `/login`.
+
+### Admins tab columns
+
+`email`, `name`, `role`, `active`, `created_at`, `created_by`, `password_hash`, `password_version`, `reset_nonce`, `failed_logins`, `locked_until`
+
+Existing rows are kept. Missing new columns are filled on the next write.
+
+### Activity tab columns
+
+`timestamp` (SGT ISO), `actor_type` (`designer` / `admin` / `system`), `actor_email`, `action`, `target`, `result` (`ok` / `failed` / `blocked`), `ip` (hashed), `detail`
+
+The header is created if the tab is empty. Codes, passwords, tokens, full phone numbers, and message bodies are not written. A Sheets failure while logging does not block sign-in or claims.
+
+## Manual test checklist
+
+- Designer `/id/login` still asks for email and phone, then a 6-digit code, and `/id` shows only that designer’s wins.
+- Admin `/login` accepts email and password. A wrong password shows a generic error. Five failures lock the account for 15 minutes.
+- `/login/code` redirects to `/login`.
+- Owner with no password uses Forgot password, sets a password from the email link, and signs in.
+- Create an admin, open the set-password link once, confirm a second use fails.
+- Disable that admin and confirm they cannot sign in. Confirm an owner cannot be disabled.
+- Change a password on `/admin/account` and confirm another browser session is signed out.
+- Confirm `/admin/activity` lists the events above, masks phones to the last 4 digits, and can export CSV.
+- Confirm a designer session still cannot open claim pages for another designer, or admin pages.
 
 The encrypted history files are not in this repository yet. Add them before you expect past winners:
 
@@ -66,9 +102,9 @@ pytest
 
 | Variable | Purpose |
 | --- | --- |
-| `ADMIN_PASSWORD` | Break-glass owner password. Ignored when `ADMIN_PASSWORD_LOGIN` is off |
-| `ADMIN_PASSWORD_LOGIN` | Set to `0` to disable the break-glass password |
-| `ADMIN_OWNER_EMAILS` | Comma-separated owner emails seeded onto the Admins tab. Default none until set |
+| `ADMIN_PASSWORD` | Optional break-glass owner password. Ignored unless `ADMIN_PASSWORD_LOGIN` is on |
+| `ADMIN_PASSWORD_LOGIN` | Off by default. Set to `1` to enable the break-glass password login |
+| `ADMIN_OWNER_EMAILS` | Comma-separated owner emails seeded onto the Admins tab. Default none until set. Owners cannot be disabled |
 | `VIEWER_PASSWORD` | Optional lookup-only sign-in |
 | `SESSION_SECRET` | Signs the session and lookup cookies |
 | `DATA_KEY` | Decrypts the CSV and constants files |

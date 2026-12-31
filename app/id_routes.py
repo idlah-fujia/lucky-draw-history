@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from app.activity import log_activity
 from app.claim_mail import send_email
 from app.claim_sheet import claim_by_code, find_designer, list_entries
 from app.claim_token import claims_available, issue_claim_token
@@ -100,6 +101,15 @@ def id_login(request: Request, email: str = Form(""), phone: str = Form(""), nex
     cookie, code = issue_otp(purpose="id", email=email_n, phone=phone_n, send=bool(matched) and allowed)
     if matched and allowed and code:
         _send_code(email_n, code)
+    log_activity(
+        actor_type="designer",
+        actor_email=email_n,
+        action="designer_code_request",
+        target=mask_phone(phone_n) if phone_n else "",
+        result="blocked" if not allowed else ("ok" if matched else "failed"),
+        request=request,
+        detail=mask_phone(phone_n) if phone_n else "",
+    )
     response = _page(
         request,
         "id_code.html",
@@ -125,6 +135,12 @@ def id_code(request: Request, code: str = Form(""), next: str = Form(""), csrf_t
         return rejected
     payload, error, updated = check_otp(request.cookies.get(OTP_COOKIE), code, purpose="id")
     if error or payload is None:
+        log_activity(
+            actor_type="designer",
+            action="designer_login",
+            result="failed",
+            request=request,
+        )
         response = _page(
             request,
             "id_code.html",
@@ -141,6 +157,15 @@ def id_code(request: Request, code: str = Form(""), next: str = Form(""), csrf_t
     main_app._set_cookie(response, request, ID_COOKIE, issue_id_session(payload["email"], payload["phone"]), max_age=ID_MAX_AGE)
     main_app._clear_cookie(response, request, OTP_COOKIE)
     request.state.designer = {"email": payload["email"], "phone": payload["phone"]}
+    log_activity(
+        actor_type="designer",
+        actor_email=payload["email"],
+        action="designer_login",
+        target=mask_phone(payload.get("phone", "")),
+        result="ok",
+        request=request,
+        detail=mask_phone(payload.get("phone", "")),
+    )
     return response
 
 
@@ -150,6 +175,14 @@ def id_logout(request: Request, csrf_token: str = Form("")):
     rejected = main_app._csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
+    designer = current_designer(request) or {}
+    log_activity(
+        actor_type="designer",
+        actor_email=designer.get("email", ""),
+        action="sign_out",
+        result="ok",
+        request=request,
+    )
     response = RedirectResponse("/id/login", status_code=303)
     main_app._clear_cookie(response, request, ID_COOKIE)
     return response

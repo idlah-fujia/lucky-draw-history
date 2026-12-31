@@ -102,29 +102,30 @@ def test_wrong_designer_cannot_open_another_claim(client, monkeypatch, tmp_path)
     assert history.headers["location"] == "/id"
 
 
-def test_admin_role_gate_and_owner_only_management(client, monkeypatch):
+def test_admin_accounts_are_open_to_any_admin(client, monkeypatch):
     monkeypatch.setenv("ADMIN_OWNER_EMAILS", "fujia@idlah.sg")
+    monkeypatch.setenv("ADMIN_PASSWORD_LOGIN", "0")
     _sheet(_entry())
     set_mail_sender(lambda _message: None)
     add_admin(email="eden@idlah.sg", name="Eden", role="admin", created_by="fujia@idlah.sg")
+    from app.admin_store import set_password
 
-    client.post("/login", data={"email": "eden@idlah.sg"})
-    client.post("/login/code", data={"code": _code_from_mail()}, follow_redirects=False)
+    set_password("eden@idlah.sg", "eden-admin-pass")
+    set_password("fujia@idlah.sg", "owner-admin-pass")
+
+    client.post("/login", data={"email": "eden@idlah.sg", "password": "eden-admin-pass"}, follow_redirects=False)
     assert client.get("/admin").status_code == 200
-    denied = client.get("/admin/admins", headers={"Accept": "application/json"})
-    assert denied.status_code == 403
-
-    client.post("/logout", follow_redirects=False)
-    client.post("/login", data={"email": "fujia@idlah.sg"})
-    client.post("/login/code", data={"code": _code_from_mail()}, follow_redirects=False)
-    page = client.get("/admin/admins")
+    page = client.get("/admin/accounts")
     assert page.status_code == 200
     assert "eden@idlah.sg" in page.text
     added = client.post(
-        "/admin/admins",
-        data={"email": "ops@example.test", "name": "Ops", "role": "admin"},
+        "/admin/accounts",
+        data={"email": "ops@example.test", "name": "Ops"},
         follow_redirects=False,
     )
     assert added.status_code == 303
-    listing = client.get("/admin/admins")
+    listing = client.get("/admin/accounts")
     assert "ops@example.test" in listing.text
+    redirected = client.get("/admin/admins", follow_redirects=False)
+    assert redirected.status_code == 303
+    assert redirected.headers["location"] == "/admin/accounts"

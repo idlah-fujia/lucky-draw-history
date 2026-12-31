@@ -24,8 +24,9 @@ def owner_emails() -> list[str]:
 
 
 def break_glass_enabled() -> bool:
-    flag = os.environ.get("ADMIN_PASSWORD_LOGIN", "1").strip().lower()
-    if flag in {"0", "false", "no", "off"}:
+    """Shared ADMIN_PASSWORD login. Off unless ADMIN_PASSWORD_LOGIN is explicitly on."""
+    flag = os.environ.get("ADMIN_PASSWORD_LOGIN", "0").strip().lower()
+    if flag not in {"1", "true", "yes", "on"}:
         return False
     from app.session import configured_password
 

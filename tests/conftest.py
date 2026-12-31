@@ -3,6 +3,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 os.environ["ADMIN_PASSWORD"] = "test-admin-password"
+os.environ["ADMIN_PASSWORD_LOGIN"] = "1"
 os.environ["SESSION_SECRET"] = "test-session-secret-value"
 os.environ["SKIP_STARTUP_REFRESH"] = "1"
 os.environ.pop("SUPABASE_URL", None)

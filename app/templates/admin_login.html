@@ -3,23 +3,26 @@
 <section class="panel narrow">
   <p class="eyebrow">Admin sign in</p>
   <h1>Sign in</h1>
-  <p class="lede">Enter your admin email. If it is on the admin list, a code is on its way.</p>
+  <p class="lede">Enter your admin email and password. Designers sign in at the designer page instead.</p>
   <form method="post" action="/login" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <label for="email">Email</label>
-    <input id="email" name="email" type="email" autocomplete="email" required>
+    <input id="email" name="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     {% if notice %}<p class="callout" role="status">{{ notice }}</p>{% endif %}
-    <button type="submit">Send code</button>
+    <button type="submit">Sign in</button>
   </form>
+  <p class="quiet-link"><a href="/login/forgot">Forgot password</a></p>
   {% if break_glass %}
   <form method="post" action="/login" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-    <label for="password">Break-glass owner password</label>
-    <input id="password" name="password" type="password" autocomplete="current-password">
-    <button type="submit" class="secondary">Sign in with password</button>
+    <label for="break_glass_password">Break-glass owner password</label>
+    <input id="break_glass_password" name="password" type="password" autocomplete="current-password">
+    <button type="submit" class="secondary">Sign in with break-glass password</button>
   </form>
   {% endif %}
 </section>

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow">Admin</p>
+      <h1>Activity</h1>
+      <p class="meta">{{ total }} event{{ '' if total == 1 else 's' }} match this filter. Newest first.</p>
+    </div>
+    <div class="actions">
+      <a class="button-link secondary" href="/admin">Winner history</a>
+      <a class="button-link secondary" href="/admin/accounts">Accounts</a>
+      <a class="button-link" href="/admin/activity.csv?{{ export_query }}">Export CSV</a>
+    </div>
+  </div>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="get" action="/admin/activity" class="filters activity-filters">
+    <div>
+      <label for="actor_email">Actor email</label>
+      <input id="actor_email" name="actor_email" type="search" value="{{ actor_email }}" placeholder="Email">
+    </div>
+    <div>
+      <label for="actor_type">Actor type</label>
+      <select id="actor_type" name="actor_type">
+        <option value="" {% if not actor_type %}selected{% endif %}>All types</option>
+        <option value="designer" {% if actor_type == "designer" %}selected{% endif %}>Designer</option>
+        <option value="admin" {% if actor_type == "admin" %}selected{% endif %}>Admin</option>
+        <option value="system" {% if actor_type == "system" %}selected{% endif %}>System</option>
+      </select>
+    </div>
+    <div>
+      <label for="action">Action</label>
+      <input id="action" name="action" type="search" value="{{ action }}" placeholder="login, claim, reset">
+    </div>
+    <div>
+      <label for="date_from">From</label>
+      <input id="date_from" name="date_from" type="date" value="{{ date_from }}">
+    </div>
+    <div>
+      <label for="date_to">To</label>
+      <input id="date_to" name="date_to" type="date" value="{{ date_to }}">
+    </div>
+    <button type="submit" class="secondary">Apply</button>
+  </form>
+  {% if rows %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>Actor</th>
+          <th>Email</th>
+          <th>Action</th>
+          <th>Target</th>
+          <th>Result</th>
+          <th>IP</th>
+          <th>Detail</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td data-label="When">{{ row.timestamp }}</td>
+          <td data-label="Actor">{{ row.actor_type }}</td>
+          <td data-label="Email">{{ row.actor_email or "—" }}</td>
+          <td data-label="Action">{{ row.action }}</td>
+          <td data-label="Target">{{ row.target or "—" }}</td>
+          <td data-label="Result">{{ row.result }}</td>
+          <td data-label="IP">{{ row.ip }}</td>
+          <td data-label="Detail">{{ row.detail or "—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    {% if page > 1 %}
+      <a class="button-link secondary" href="/admin/activity?{{ page_query }}&page={{ page - 1 }}">Newer</a>
+    {% endif %}
+    <p class="meta">Page {{ page }} of {{ pages }}</p>
+    {% if page < pages %}
+      <a class="button-link secondary" href="/admin/activity?{{ page_query }}&page={{ page + 1 }}">Older</a>
+    {% endif %}
+  </div>
+  {% else %}
+    <p class="callout">No activity matches this filter.</p>
+  {% endif %}
+</section>
+{% endblock %}
