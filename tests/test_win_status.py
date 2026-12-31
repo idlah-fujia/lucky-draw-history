@@ -503,6 +503,20 @@ def test_badges_on_staff_results_and_designer_dashboard(client, monkeypatch):
     assert posted.status_code in {303, 401, 403}
 
 
+def test_status_css_colours_match_template_classes(client):
+    css = client.get("/static/style.css")
+    assert css.status_code == 200
+    text = css.text
+    for value in ("unclaimed", "claimed", "submitted", "in_progress", "void"):
+        assert f".status-{value}" in text
+        assert f".status-pill.status-badge.status-{value}" in text
+        assert f"select.status-select.status-{value}" in text
+    assert "background-color: #d7eadc" in text
+    assert "background-color: #f4d6d6" in text
+    assert "background-color: #f6e7a8" in text
+    assert "background-color: #e4e1dc" in text
+
+
 def test_admin_status_filter(client):
     _backend()
     upsert_status(win_id="pre:p2", status=STATUS_CLAIMED, source="admin", updated_by="break-glass", snapshot=ROWS[1])
