@@ -1,8 +1,9 @@
 """Google Sheets helper for the Sure-Win Spin spreadsheet.
 
-History reads still use GET. Claim writes use the full spreadsheets scope
-and may touch only the Claims tab. Entries, Events, and every other tab
-stay read-only in this module. Token exchange is the only auth POST.
+History reads still use GET. Writes use the full spreadsheets scope
+and may touch only the Claims, Admins, and Activity tabs. Entries, Events,
+and every other tab stay read-only in this module. Token exchange is the
+only auth POST.
 Environment variables are read on each call so importing the module does
 not require them.
 """
@@ -29,7 +30,8 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 SHEETS_HOST = "sheets.googleapis.com"
 CLAIMS_TAB = "Claims"
 ADMINS_TAB = "Admins"
-WRITABLE_TABS = {CLAIMS_TAB, ADMINS_TAB}
+ACTIVITY_TAB = "Activity"
+WRITABLE_TABS = {CLAIMS_TAB, ADMINS_TAB, ACTIVITY_TAB}
 
 _token: str = ""
 _token_exp: float = 0.0
@@ -188,7 +190,7 @@ def _write_token() -> str:
 
 
 def ensure_tab(tab: str) -> None:
-    """Create Claims or Admins when missing. Other tabs are not changed."""
+    """Create Claims, Admins, or Activity when missing. Other tabs are not changed."""
     if tab not in WRITABLE_TABS:
         raise SheetsError("sheet helper refused to create a non-writable tab")
     sheet_id = _sheet_id()
@@ -274,3 +276,36 @@ def put_tab_values(tab: str, grid: list[list[str]]) -> None:
 def put_claims_values(grid: list[list[str]]) -> None:
     """Replace the Claims tab values. Writes to any other tab are refused."""
     put_tab_values(CLAIMS_TAB, grid)
+
+
+def append_tab_values(tab: str, rows: list[list[str]]) -> None:
+    """Append rows to a writable tab. Entries and every other spin tab stay read-only."""
+    if tab not in WRITABLE_TABS:
+        raise SheetsError("sheet writer refused a non-writable tab")
+    range_a1 = f"{tab}!A1"
+    sheet_id = _sheet_id()
+    if not sheet_id or not sheets_configured():
+        raise SheetsError("spin sheet is not configured")
+    encoded_id = urllib.parse.quote(sheet_id, safe="")
+    encoded_range = urllib.parse.quote(range_a1, safe="")
+    url = (
+        f"https://{SHEETS_HOST}/v4/spreadsheets/{encoded_id}/values/{encoded_range}:append"
+        "?valueInputOption=RAW&insertDataOption=INSERT_ROWS"
+    )
+    body = json.dumps({"range": range_a1, "majorDimension": "ROWS", "values": rows}).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": "Bearer " + _write_token(),
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            response.read()
+    except urllib.error.HTTPError as exc:
+        raise SheetsError(f"{tab} sheet append failed ({exc.code})", exc.code) from exc
+    except urllib.error.URLError as exc:
+        raise SheetsError("spin sheet connection failed") from exc

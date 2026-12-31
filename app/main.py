@@ -13,15 +13,30 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app.activity import activity_csv, filter_activity, list_activity, log_activity, paginate
 from app.admin_session import ADMIN_COOKIE, ADMIN_MAX_AGE, issue_admin_session, read_admin_session
-from app.admin_store import active_admin, add_admin, list_admins, remove_admin, set_admin_active, set_admin_role
+from app.admin_store import (
+    active_admin,
+    add_admin,
+    find_admin,
+    is_locked,
+    issue_reset_nonce,
+    list_public_admins,
+    password_matches,
+    record_login_failure,
+    record_login_success,
+    set_admin_active,
+    set_password,
+)
 from app.audit import log_access, log_admin_action
 from app.claim_mail import send_email
 from app.claim_routes import router as claim_router
+from app.claim_token import claim_base_url
 from app.id_routes import current_designer, router as id_router
 from app.id_session import ID_COOKIE
 from app.identity import break_glass_enabled, normalize_email, owner_emails
-from app.otp import CODE_SENT, OTP_COOKIE, check_otp, issue_otp
+from app.passwords import password_problem
+from app.reset_token import issue_reset_token, read_reset_token
 from app.csrf import (
     CSRF_COOKIE,
     csrf_tokens_match,
@@ -32,7 +47,7 @@ from app.csrf import (
 )
 from app.fields import FIELDS
 from app.phones import normalize_phone, phone_tokens
-from app.ratelimit import client_ip, login_limiter, lookup_limiter, otp_email_limiter, otp_ip_limiter
+from app.ratelimit import client_ip, login_limiter, lookup_limiter, otp_email_limiter
 from app.session import (
     PHONE_COOKIE,
     PHONE_MAX_AGE,
@@ -57,8 +72,11 @@ SEALED = "Sealed records: this number belongs to a homeowner. Only designer (ID)
 INVALID_NUMBER = "Enter an 8-digit phone number. Spaces, dashes, and a leading +65 are fine."
 LOOKUP_LIMIT = "Too many lookups. Wait a minute and try again."
 LOGIN_LIMIT = "Too many sign-in attempts. Wait a minute and try again."
-BAD_PASSWORD = "That password is not correct."
-NOT_CONFIGURED = "Sign-in is not set up on the server yet. Ask the administrator to set the admin password."
+BAD_PASSWORD = "That email or password is not correct."
+BAD_BREAK_GLASS = "That password is not correct."
+NOT_CONFIGURED = "Sign-in is not set up on the server yet. Ask the administrator to set ADMIN_OWNER_EMAILS."
+RESET_SENT = "If that account exists, a set-password link is on its way. Check Spam if you do not see it."
+SET_PASSWORD_BAD = "This set-password link is not valid. Request a new one from Forgot password."
 LOADING = "Winner history is still loading. Try again in a moment."
 UNAVAILABLE = "Winner history is unavailable right now. Try again shortly."
 ADMIN_ONLY = "This page is for administrators."
@@ -70,6 +88,8 @@ PUBLIC_PATHS = {
     "/admin/login",
     "/login/code",
     "/admin/login/code",
+    "/login/forgot",
+    "/login/set-password",
     "/id/login",
     "/id/login/code",
     "/healthz",
@@ -78,7 +98,16 @@ PUBLIC_PATHS = {
 }
 # Built-in API docs stay switched off and answer 404 like any unknown path.
 DOCS_PATHS = {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
-LOGIN_PATHS = {"/login", "/admin/login", "/login/code", "/admin/login/code", "/id/login", "/id/login/code"}
+LOGIN_PATHS = {
+    "/login",
+    "/admin/login",
+    "/login/code",
+    "/admin/login/code",
+    "/login/forgot",
+    "/login/set-password",
+    "/id/login",
+    "/id/login/code",
+}
 ADMIN_PATHS = {"/admin", "/admin/", "/admin/refresh"}
 STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -154,10 +183,12 @@ def _admin_account(request: Request) -> dict[str, str] | None:
         live = active_admin(account.get("email", ""))
         if live is None:
             account = None
+        elif str(live.get("password_version") or "0") != str(account.get("password_version") or "0"):
+            account = None
         else:
             account = {**account, "role": live.get("role") or account.get("role")}
-    elif configured_password() and session_role(request.cookies.get(SESSION_COOKIE)) == "admin":
-        account = {"email": "break-glass", "role": "owner", "break_glass": "1"}
+    elif break_glass_enabled() and session_role(request.cookies.get(SESSION_COOKIE)) == "admin":
+        account = {"email": "break-glass", "role": "owner", "break_glass": "1", "password_version": "0"}
     else:
         account = None
     request.state.admin_account = account or {}
@@ -173,6 +204,8 @@ def _request_role(request: Request) -> str | None:
         return "admin"
     if configured_password():
         role = session_role(request.cookies.get(SESSION_COOKIE))
+        if role == "admin" and not break_glass_enabled():
+            role = None
         if role:
             request.state.role = role
             return role
@@ -411,22 +444,78 @@ def robots():
     return "User-agent: *\nDisallow: /\n"
 
 
+def _login_page(request: Request, *, status_code: int = 200, error: str = "", notice: str = "", next: str = ""):
+    return _render(
+        request,
+        "admin_login.html",
+        status_code=status_code,
+        title="Sign in \u00b7 Lucky Draw History",
+        error=error,
+        notice=notice,
+        break_glass=break_glass_enabled(),
+        next=_safe_next(next) if next else "",
+    )
+
+
+def _sign_in_ready() -> bool:
+    return break_glass_enabled() or bool(owner_emails()) or bool(configured_password())
+
+
+def _send_set_password_email(email: str, token: str) -> None:
+    link = f"{claim_base_url()}/login/set-password?token={token}"
+    body = "\n".join(
+        [
+            "Use this link to set your IDLah admin password. It expires in 24 hours and works once.",
+            "",
+            link,
+            "",
+            "If you did not expect this email, you can ignore it.",
+            "If you do not see this message in your inbox, check Spam.",
+        ]
+    )
+    send_email(to=[email], subject="Set your IDLah admin password", body=body)
+
+
+def _issue_and_send_reset(email: str) -> None:
+    nonce = issue_reset_nonce(email)
+    token = issue_reset_token(email=email, nonce=nonce)
+    _send_set_password_email(email, token)
+
+
+def _admin_login_success(request: Request, account: dict[str, str], next: str):
+    destination = _safe_next(next)
+    response = RedirectResponse(destination, status_code=303)
+    _set_cookie(
+        response,
+        request,
+        ADMIN_COOKIE,
+        issue_admin_session(
+            email=account["email"],
+            role=account.get("role") or "admin",
+            password_version=account.get("password_version") or "0",
+        ),
+        max_age=ADMIN_MAX_AGE,
+    )
+    request.state.role = "admin"
+    log_admin_action("admin_login", account.get("role") or "admin")
+    log_activity(
+        actor_type="admin",
+        actor_email=account["email"],
+        action="admin_login",
+        target=account["email"],
+        result="ok",
+        request=request,
+    )
+    return response
+
+
 @app.get("/login", response_class=HTMLResponse)
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_form(request: Request, next: str = ""):
     if _is_signed_in(request):
         return RedirectResponse(_safe_next(next), status_code=303)
-    ready = break_glass_enabled() or bool(owner_emails())
-    error = "" if ready else NOT_CONFIGURED
-    return _render(
-        request,
-        "admin_login.html",
-        title="Sign in \u00b7 Lucky Draw History",
-        error=error,
-        notice="",
-        break_glass=break_glass_enabled(),
-        next=_safe_next(next) if next else "",
-    )
+    error = "" if _sign_in_ready() else NOT_CONFIGURED
+    return _login_page(request, error=error, next=next)
 
 
 @app.post("/login")
@@ -443,70 +532,128 @@ def login(
         return rejected
     if not email.strip():
         if not login_limiter.allow(client_ip(request)):
-            return _render(request, "admin_login.html", status_code=429, title="Sign in \u00b7 Lucky Draw History", error=LOGIN_LIMIT, notice="", break_glass=break_glass_enabled(), next=next)
-        if not break_glass_enabled():
-            return _render(request, "admin_login.html", status_code=503, title="Sign in \u00b7 Lucky Draw History", error=NOT_CONFIGURED, notice="", break_glass=False, next=next)
+            log_activity(actor_type="admin", action="admin_login", result="blocked", request=request, detail="rate limited")
+            return _login_page(request, status_code=429, error=LOGIN_LIMIT, next=next)
+        if not configured_password():
+            if not owner_emails():
+                return _login_page(request, status_code=503, error=NOT_CONFIGURED, next=next)
+            return _login_page(request, status_code=401, error=BAD_PASSWORD, next=next)
         role = _login_role(password)
-        if role is None:
-            return _render(request, "admin_login.html", status_code=401, title="Sign in \u00b7 Lucky Draw History", error=BAD_PASSWORD, notice="", break_glass=True, next=next)
-        destination = _safe_next(next)
-        if role == "viewer" and _is_admin_path(destination):
-            destination = "/"
-        response = RedirectResponse(destination, status_code=303)
-        _set_cookie(response, request, SESSION_COOKIE, issue_session_token(role))
-        request.state.role = role
-        log_admin_action("break_glass_login", "owner" if role == "admin" else role)
-        return response
-    if not otp_ip_limiter.allow(client_ip(request)) or not otp_email_limiter.allow(normalize_email(email) or "blank"):
-        return _render(request, "admin_login.html", status_code=429, title="Sign in \u00b7 Lucky Draw History", error=LOGIN_LIMIT, notice="", break_glass=break_glass_enabled(), next=next)
+        if role == "viewer":
+            destination = _safe_next(next)
+            if _is_admin_path(destination):
+                destination = "/"
+            response = RedirectResponse(destination, status_code=303)
+            _set_cookie(response, request, SESSION_COOKIE, issue_session_token(role))
+            request.state.role = role
+            log_admin_action("viewer_login", "viewer")
+            return response
+        if role == "admin" and break_glass_enabled():
+            destination = _safe_next(next)
+            response = RedirectResponse(destination, status_code=303)
+            _set_cookie(response, request, SESSION_COOKIE, issue_session_token(role))
+            request.state.role = role
+            log_admin_action("break_glass_login", "owner")
+            log_activity(actor_type="admin", actor_email="break-glass", action="admin_login", result="ok", request=request, detail="break-glass")
+            return response
+        if not _sign_in_ready():
+            return _login_page(request, status_code=503, error=NOT_CONFIGURED, next=next)
+        log_activity(actor_type="admin", action="admin_login", result="failed", request=request, detail="break-glass rejected")
+        return _login_page(request, status_code=401, error=BAD_BREAK_GLASS if break_glass_enabled() else BAD_PASSWORD, next=next)
     email_n = normalize_email(email)
-    matched = active_admin(email_n) if email_n else None
-    cookie, code = issue_otp(purpose="admin", email=email_n, send=bool(matched))
-    if matched and code:
-        send_email(to=[email_n], subject="Your IDLah admin sign-in code", body=f"Your sign-in code is {code}. It expires in 10 minutes.")
-        dev = os.environ.get("OTP_DEV_FILE", "").strip()
-        if dev:
-            from pathlib import Path
-            Path(dev).write_text(code, encoding="utf-8")
-    response = _render(request, "admin_code.html", title="Enter sign-in code", notice=CODE_SENT, error="", next=_safe_next(next) if next else "")
-    _set_cookie(response, request, OTP_COOKIE, cookie, max_age=10 * 60)
-    return response
+    if not login_limiter.allow(client_ip(request)) or not otp_email_limiter.allow(email_n or "blank"):
+        log_activity(actor_type="admin", actor_email=email_n, action="admin_login", result="blocked", request=request, detail="rate limited")
+        return _login_page(request, status_code=429, error=LOGIN_LIMIT, next=next)
+    account = find_admin(email_n) if email_n else None
+    live = active_admin(email_n) if email_n else None
+    if live and is_locked(live):
+        log_activity(actor_type="admin", actor_email=email_n, action="admin_lockout", target=email_n, result="blocked", request=request)
+        return _login_page(request, status_code=401, error=BAD_PASSWORD, next=next)
+    if live is None or not password_matches(live, password):
+        locked = None
+        if account is not None:
+            try:
+                locked = record_login_failure(email_n)
+            except Exception:
+                locked = None
+        if locked and locked.get("just_locked") == "yes":
+            log_activity(actor_type="admin", actor_email=email_n, action="admin_lockout", target=email_n, result="blocked", request=request)
+        else:
+            log_activity(actor_type="admin", actor_email=email_n, action="admin_login", target=email_n, result="failed", request=request)
+        return _login_page(request, status_code=401, error=BAD_PASSWORD, next=next)
+    try:
+        record_login_success(email_n)
+        live = active_admin(email_n) or live
+    except Exception:
+        pass
+    return _admin_login_success(request, live, next)
 
 
-@app.get("/login/code", response_class=HTMLResponse)
-@app.get("/admin/login/code", response_class=HTMLResponse)
-def admin_code_form(request: Request, next: str = ""):
-    return _render(request, "admin_code.html", title="Enter sign-in code", notice=CODE_SENT, error="", next=_safe_next(next) if next else "")
-
-
+@app.get("/login/code")
+@app.get("/admin/login/code")
 @app.post("/login/code")
 @app.post("/admin/login/code")
-def admin_code(request: Request, code: str = Form(""), next: str = Form(""), csrf_token: str = Form("")):
+def admin_code_redirect():
+    return RedirectResponse("/login", status_code=303)
+
+
+@app.get("/login/forgot", response_class=HTMLResponse)
+def forgot_form(request: Request):
+    return _render(request, "admin_forgot.html", title="Forgot password", error="", notice="")
+
+
+@app.post("/login/forgot")
+def forgot_password(request: Request, email: str = Form(""), csrf_token: str = Form("")):
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
-    payload, error, updated = check_otp(request.cookies.get(OTP_COOKIE), code, purpose="admin")
-    if error or payload is None:
-        response = _render(request, "admin_code.html", status_code=401, title="Enter sign-in code", notice=CODE_SENT, error=error or "That code is not valid.", next=next)
-        if updated:
-            _set_cookie(response, request, OTP_COOKIE, updated, max_age=10 * 60)
-        return response
-    account = active_admin(payload.get("email", ""))
-    if account is None:
-        return _render(request, "admin_code.html", status_code=401, title="Enter sign-in code", notice=CODE_SENT, error="That code is not valid.", next=next)
-    destination = _safe_next(next)
-    response = RedirectResponse(destination, status_code=303)
-    _set_cookie(
-        response,
-        request,
-        ADMIN_COOKIE,
-        issue_admin_session(email=account["email"], role=account.get("role") or "admin"),
-        max_age=ADMIN_MAX_AGE,
-    )
-    _clear_cookie(response, request, OTP_COOKIE)
-    request.state.role = "admin"
-    log_admin_action("admin_login", account.get("role") or "admin")
-    return response
+    email_n = normalize_email(email)
+    if not login_limiter.allow(client_ip(request)) or not otp_email_limiter.allow(email_n or "blank"):
+        return _render(request, "admin_forgot.html", status_code=429, title="Forgot password", error=LOGIN_LIMIT, notice="")
+    live = active_admin(email_n) if email_n else None
+    if live is not None:
+        try:
+            _issue_and_send_reset(email_n)
+            log_activity(actor_type="admin", actor_email=email_n, action="password_reset", target=email_n, result="ok", request=request, detail="reset requested")
+        except Exception as exc:
+            logger.warning("password reset email failed (%s)", exc.__class__.__name__)
+    return _render(request, "admin_forgot.html", title="Forgot password", error="", notice=RESET_SENT)
+
+
+@app.get("/login/set-password", response_class=HTMLResponse)
+def set_password_form(request: Request, token: str = ""):
+    payload = read_reset_token(token)
+    live = active_admin(payload["email"]) if payload else None
+    if payload is None or live is None or live.get("reset_nonce") != payload.get("nonce"):
+        return _render(request, "admin_set_password.html", title="Set password", error=SET_PASSWORD_BAD, token="")
+    return _render(request, "admin_set_password.html", title="Set password", error="", token=token)
+
+
+@app.post("/login/set-password")
+def set_password_submit(
+    request: Request,
+    token: str = Form(""),
+    password: str = Form(""),
+    confirm: str = Form(""),
+    csrf_token: str = Form(""),
+):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    payload = read_reset_token(token)
+    live = active_admin(payload["email"]) if payload else None
+    if payload is None or live is None or live.get("reset_nonce") != payload.get("nonce"):
+        log_activity(actor_type="admin", actor_email=(payload or {}).get("email", ""), action="password_set", result="failed", request=request)
+        return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=SET_PASSWORD_BAD, token="")
+    problem = password_problem(password, confirm)
+    if problem:
+        return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=problem, token=token)
+    try:
+        updated = set_password(live["email"], password)
+    except ValueError as exc:
+        return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=str(exc), token="")
+    log_activity(actor_type="admin", actor_email=live["email"], action="password_set", target=live["email"], result="ok", request=request)
+    return _admin_login_success(request, updated, "/admin")
 
 
 @app.post("/logout")
@@ -515,6 +662,14 @@ def logout(request: Request, csrf_token: str = Form("")):
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
+    account = _admin_account(request) or {}
+    log_activity(
+        actor_type="admin",
+        actor_email=account.get("email") or "",
+        action="sign_out",
+        result="ok",
+        request=request,
+    )
     response = RedirectResponse("/login", status_code=303)
     _clear_cookie(response, request, SESSION_COOKIE)
     _clear_cookie(response, request, ADMIN_COOKIE)
@@ -606,100 +761,246 @@ def admin(request: Request, q: str = "", event: str = ""):
     )
 
 
-def _require_owner(request: Request):
-    account = _admin_account(request)
-    if not account or account.get("role") != "owner":
+def _require_admin_account(request: Request):
+    if _request_role(request) != "admin" or not _admin_account(request):
         return _admin_forbidden(request)
     return None
 
 
-@app.get("/admin/admins", response_class=HTMLResponse)
-def admin_admins(request: Request, error: str = ""):
-    blocked = _require_owner(request)
+def _accounts_page(request: Request, *, status_code: int = 200, error: str = "", notice: str = ""):
+    return _render(
+        request,
+        "admin_accounts.html",
+        status_code=status_code,
+        title="Accounts · Admin",
+        rows=list_public_admins(),
+        error=error,
+        notice=notice,
+    )
+
+
+@app.get("/admin/admins")
+def admin_admins_redirect():
+    return RedirectResponse("/admin/accounts", status_code=303)
+
+
+@app.get("/admin/accounts", response_class=HTMLResponse)
+def admin_accounts(request: Request):
+    blocked = _require_admin_account(request)
     if blocked is not None:
         return blocked
-    return _render(request, "admin_admins.html", title="Admins · Admin", rows=list_admins(), error=error)
+    return _accounts_page(request)
 
 
-@app.post("/admin/admins")
-def admin_admins_add(request: Request, email: str = Form(""), name: str = Form(""), role: str = Form("admin"), csrf_token: str = Form("")):
+@app.post("/admin/accounts")
+def admin_accounts_add(request: Request, email: str = Form(""), name: str = Form(""), csrf_token: str = Form("")):
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
-    blocked = _require_owner(request)
+    blocked = _require_admin_account(request)
     if blocked is not None:
         return blocked
     account = _admin_account(request) or {}
     try:
-        add_admin(email=email, name=name, role=role, created_by=account.get("email") or "owner")
-        log_admin_action("admin_add", account.get("role") or "owner")
+        created = add_admin(email=email, name=name, role="admin", created_by=account.get("email") or "admin")
+        _issue_and_send_reset(created["email"])
+        log_admin_action("account_created", account.get("role") or "admin")
+        log_activity(
+            actor_type="admin",
+            actor_email=account.get("email") or "",
+            action="account_created",
+            target=created["email"],
+            result="ok",
+            request=request,
+        )
     except ValueError as exc:
-        return _render(request, "admin_admins.html", status_code=400, title="Admins · Admin", rows=list_admins(), error=str(exc))
-    return RedirectResponse("/admin/admins", status_code=303)
+        return _accounts_page(request, status_code=400, error=str(exc))
+    except Exception as exc:
+        logger.warning("account create mail failed (%s)", exc.__class__.__name__)
+        return _accounts_page(request, notice="Account created. The set-password email could not be sent.")
+    return RedirectResponse("/admin/accounts", status_code=303)
 
 
-@app.post("/admin/admins/role")
-def admin_admins_role(request: Request, email: str = Form(""), role: str = Form(""), csrf_token: str = Form("")):
+@app.post("/admin/accounts/disable")
+def admin_accounts_disable(request: Request, email: str = Form(""), csrf_token: str = Form("")):
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
-    blocked = _require_owner(request)
+    blocked = _require_admin_account(request)
     if blocked is not None:
         return blocked
-    try:
-        set_admin_role(email, role)
-        log_admin_action("admin_role", "owner")
-    except ValueError as exc:
-        return _render(request, "admin_admins.html", status_code=400, title="Admins · Admin", rows=list_admins(), error=str(exc))
-    return RedirectResponse("/admin/admins", status_code=303)
-
-
-@app.post("/admin/admins/deactivate")
-def admin_admins_deactivate(request: Request, email: str = Form(""), csrf_token: str = Form("")):
-    rejected = _csrf_token_rejected(request, csrf_token)
-    if rejected is not None:
-        return rejected
-    blocked = _require_owner(request)
-    if blocked is not None:
-        return blocked
+    account = _admin_account(request) or {}
     try:
         set_admin_active(email, False)
-        log_admin_action("admin_deactivate", "owner")
+        log_activity(actor_type="admin", actor_email=account.get("email") or "", action="account_disabled", target=normalize_email(email), result="ok", request=request)
     except ValueError as exc:
-        return _render(request, "admin_admins.html", status_code=400, title="Admins · Admin", rows=list_admins(), error=str(exc))
-    return RedirectResponse("/admin/admins", status_code=303)
+        log_activity(actor_type="admin", actor_email=account.get("email") or "", action="account_disabled", target=normalize_email(email), result="failed", request=request)
+        return _accounts_page(request, status_code=400, error=str(exc))
+    return RedirectResponse("/admin/accounts", status_code=303)
 
 
-@app.post("/admin/admins/activate")
-def admin_admins_activate(request: Request, email: str = Form(""), csrf_token: str = Form("")):
+@app.post("/admin/accounts/enable")
+def admin_accounts_enable(request: Request, email: str = Form(""), csrf_token: str = Form("")):
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
-    blocked = _require_owner(request)
+    blocked = _require_admin_account(request)
     if blocked is not None:
         return blocked
+    account = _admin_account(request) or {}
     try:
         set_admin_active(email, True)
-        log_admin_action("admin_activate", "owner")
+        log_activity(actor_type="admin", actor_email=account.get("email") or "", action="account_enabled", target=normalize_email(email), result="ok", request=request)
     except ValueError as exc:
-        return _render(request, "admin_admins.html", status_code=400, title="Admins · Admin", rows=list_admins(), error=str(exc))
-    return RedirectResponse("/admin/admins", status_code=303)
+        return _accounts_page(request, status_code=400, error=str(exc))
+    return RedirectResponse("/admin/accounts", status_code=303)
 
 
-@app.post("/admin/admins/remove")
-def admin_admins_remove(request: Request, email: str = Form(""), csrf_token: str = Form("")):
+@app.post("/admin/accounts/reset")
+def admin_accounts_reset(request: Request, email: str = Form(""), csrf_token: str = Form("")):
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
-    blocked = _require_owner(request)
+    blocked = _require_admin_account(request)
     if blocked is not None:
         return blocked
+    account = _admin_account(request) or {}
+    live = active_admin(email)
+    if live is None:
+        return _accounts_page(request, status_code=400, error="That account cannot receive a reset link.")
     try:
-        remove_admin(email)
-        log_admin_action("admin_remove", "owner")
-    except ValueError as exc:
-        return _render(request, "admin_admins.html", status_code=400, title="Admins · Admin", rows=list_admins(), error=str(exc))
-    return RedirectResponse("/admin/admins", status_code=303)
+        _issue_and_send_reset(live["email"])
+        log_activity(actor_type="admin", actor_email=account.get("email") or "", action="password_reset", target=live["email"], result="ok", request=request, detail="reset sent")
+    except Exception as exc:
+        logger.warning("account reset mail failed (%s)", exc.__class__.__name__)
+        return _accounts_page(request, status_code=503, error="The reset email could not be sent.")
+    return RedirectResponse("/admin/accounts", status_code=303)
+
+
+@app.get("/admin/account", response_class=HTMLResponse)
+def admin_account_page(request: Request):
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    account = _admin_account(request) or {}
+    if account.get("break_glass") == "1":
+        return _render(request, "message.html", title="Account", heading="Break-glass session", message="This session used the break-glass password. Sign in with an admin account to change a password.")
+    return _render(
+        request,
+        "admin_account.html",
+        title="Your account · Admin",
+        account_email=account.get("email") or "",
+        error="",
+        notice="",
+    )
+
+
+@app.post("/admin/account/password")
+def admin_account_password(
+    request: Request,
+    current: str = Form(""),
+    password: str = Form(""),
+    confirm: str = Form(""),
+    csrf_token: str = Form(""),
+):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    account = _admin_account(request) or {}
+    live = active_admin(account.get("email") or "")
+    if live is None or not password_matches(live, current):
+        log_activity(actor_type="admin", actor_email=account.get("email") or "", action="password_changed", result="failed", request=request)
+        return _render(request, "admin_account.html", status_code=401, title="Your account · Admin", account_email=account.get("email") or "", error=BAD_PASSWORD, notice="")
+    problem = password_problem(password, confirm)
+    if problem:
+        return _render(request, "admin_account.html", status_code=400, title="Your account · Admin", account_email=account.get("email") or "", error=problem, notice="")
+    updated = set_password(live["email"], password)
+    log_activity(actor_type="admin", actor_email=live["email"], action="password_changed", target=live["email"], result="ok", request=request)
+    response = RedirectResponse("/admin/account", status_code=303)
+    _set_cookie(
+        response,
+        request,
+        ADMIN_COOKIE,
+        issue_admin_session(email=updated["email"], role=updated.get("role") or "admin", password_version=updated.get("password_version") or "0"),
+        max_age=ADMIN_MAX_AGE,
+    )
+    return response
+
+
+def _activity_filters(actor_email: str, actor_type: str, action: str, date_from: str, date_to: str) -> dict[str, str]:
+    return {
+        "actor_email": actor_email,
+        "actor_type": actor_type,
+        "action": action,
+        "date_from": date_from,
+        "date_to": date_to,
+    }
+
+
+def _activity_query(filters: dict[str, str]) -> str:
+    from urllib.parse import urlencode
+
+    return urlencode({key: value for key, value in filters.items() if value})
+
+
+@app.get("/admin/activity", response_class=HTMLResponse)
+def admin_activity(
+    request: Request,
+    actor_email: str = "",
+    actor_type: str = "",
+    action: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    page: int = 1,
+):
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    filters = _activity_filters(actor_email, actor_type, action, date_from, date_to)
+    try:
+        rows = filter_activity(list_activity(), **filters)
+        error = ""
+    except Exception:
+        rows, error = [], "Activity could not be loaded right now."
+    visible, current, pages = paginate(rows, page)
+    query = _activity_query(filters)
+    return _render(
+        request,
+        "admin_activity.html",
+        title="Activity · Admin",
+        rows=visible,
+        total=len(rows),
+        page=current,
+        pages=pages,
+        error=error,
+        page_query=query,
+        export_query=query,
+        **filters,
+    )
+
+
+@app.get("/admin/activity.csv")
+def admin_activity_csv(
+    request: Request,
+    actor_email: str = "",
+    actor_type: str = "",
+    action: str = "",
+    date_from: str = "",
+    date_to: str = "",
+):
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    filters = _activity_filters(actor_email, actor_type, action, date_from, date_to)
+    rows = filter_activity(list_activity(), **filters)
+    return Response(
+        content=activity_csv(rows),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="activity.csv"'},
+    )
 
 
 @app.post("/admin/refresh")

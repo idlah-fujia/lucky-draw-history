@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from app.activity import log_activity
 from app.claim_storage import proof_store
 from app.claim_terms import load_terms
 from app.claim_token import claims_available, verify_claim_token
@@ -113,6 +114,15 @@ def claim_home(request: Request, token: str):
         win, existing = load_claimable(code)
     except ClaimError as exc:
         return _unavailable(request, str(exc), exc.status_code)
+    designer = current_designer(request) or {}
+    log_activity(
+        actor_type="designer",
+        actor_email=designer.get("email", ""),
+        action="claim_viewed",
+        target=code,
+        result="ok",
+        request=request,
+    )
     if existing and existing.get("status") != "reopened":
         return _page(
             request,
@@ -148,6 +158,15 @@ def claim_start(request: Request, token: str, csrf_token: str = Form("")):
         return _unavailable(request, str(exc), exc.status_code)
     if existing and existing.get("status") != "reopened":
         return RedirectResponse(f"/claim/{token}", status_code=303)
+    designer = current_designer(request) or {}
+    log_activity(
+        actor_type="designer",
+        actor_email=designer.get("email", ""),
+        action="claim_started",
+        target=code,
+        result="ok",
+        request=request,
+    )
     response = RedirectResponse(f"/claim/{token}/details", status_code=303)
     _set_draft(response, request, new_draft(code))
     return response
@@ -283,12 +302,21 @@ def claim_submit(
     if not draft:
         return RedirectResponse(f"/claim/{token}", status_code=303)
     try:
-        submit_claim(
+        record = submit_claim(
             spin_code=code,
             draft=draft,
             declaration=declaration == "yes",
             terms=terms_ack == "yes",
             status_url=str(request.base_url).rstrip("/") + f"/claim/{token}",
+        )
+        designer = current_designer(request) or {}
+        log_activity(
+            actor_type="designer",
+            actor_email=designer.get("email", ""),
+            action="claim_submitted",
+            target=record.get("claim_id") or code,
+            result="ok",
+            request=request,
         )
     except ClaimError as exc:
         if exc.status_code == 409:
@@ -405,6 +433,19 @@ def admin_claim_proof(request: Request, claim_id: str, index: int):
     stored = proof_store().read(keys[index])
     if stored is None:
         return Response(status_code=404)
+    account_email = ""
+    try:
+        account_email = (_helpers()._admin_account(request) or {}).get("email") or ""
+    except Exception:
+        account_email = ""
+    log_activity(
+        actor_type="admin",
+        actor_email=account_email,
+        action="proof_download",
+        target=claim_id,
+        result="ok",
+        request=request,
+    )
     data, content_type = stored
     filename = f"proof-{index + 1}"
     return Response(
@@ -425,6 +466,16 @@ def admin_claim_status(request: Request, claim_id: str, csrf_token: str = Form("
         return blocked
     try:
         set_claim_status(claim_id, status, role="admin")
+        action = {"in_progress": "claim_in_progress", "delivered": "claim_delivered", "reopened": "claim_reopen"}.get(status, "claim_status")
+        account_email = (_helpers()._admin_account(request) or {}).get("email") or ""
+        log_activity(
+            actor_type="admin",
+            actor_email=account_email,
+            action=action,
+            target=claim_id,
+            result="ok",
+            request=request,
+        )
     except ClaimError as exc:
         return _page(
             request,

@@ -218,6 +218,15 @@ def effective_status(claim: dict[str, str], *, persist: bool = True) -> dict[str
             if persist:
                 try:
                     save_claim(claim)
+                    from app.activity import log_activity
+
+                    log_activity(
+                        actor_type="system",
+                        action="claim_in_progress",
+                        target=claim.get("claim_id") or claim.get("spin_code") or "",
+                        result="ok",
+                        detail="auto",
+                    )
                 except Exception as exc:
                     logger.warning("claim auto progress write failed (%s)", exc.__class__.__name__)
         return claim

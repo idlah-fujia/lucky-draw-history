@@ -265,6 +265,18 @@ textarea {
 .quiet-link { margin: 16px 4px; }
 .quiet-link a { color: var(--muted); }
 
+.account-create { margin: 8px 0 18px; }
+
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.pager .meta { margin: 0; }
+
 .search { margin-bottom: 8px; }
 
 .table-wrap { overflow-x: auto; margin-top: 8px; }
@@ -292,6 +304,7 @@ th {
 @media (min-width: 800px) {
   .filters { grid-template-columns: 1.4fr 1fr auto; }
   .filters.claim-filters { grid-template-columns: 1.4fr 1fr 1fr auto; }
+  .filters.activity-filters { grid-template-columns: 1.2fr 0.8fr 1fr 0.9fr 0.9fr auto; }
   .filters button { width: auto; }
   .panel { padding: 28px 26px; }
 }

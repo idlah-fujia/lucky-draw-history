@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel narrow">
+  <p class="eyebrow">Admin sign in</p>
+  <h1>Forgot password</h1>
+  <p class="lede">Enter your admin email. If it belongs to an active account, a set-password link is on its way. Check Spam if you do not see it.</p>
+  <form method="post" action="/login/forgot" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="email" required>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    {% if notice %}<p class="callout" role="status">{{ notice }}</p>{% endif %}
+    <button type="submit">Send reset link</button>
+  </form>
+  <p class="quiet-link"><a href="/login">Back to sign in</a></p>
+</section>
+{% endblock %}

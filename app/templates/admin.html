@@ -9,9 +9,9 @@
     </div>
     <div class="actions">
       <a class="button-link" href="/admin/claims">Prize claims</a>
-      {% if admin_role == "owner" %}
-      <a class="button-link secondary" href="/admin/admins">Admins</a>
-      {% endif %}
+      <a class="button-link secondary" href="/admin/accounts">Accounts</a>
+      <a class="button-link secondary" href="/admin/activity">Activity</a>
+      <a class="button-link secondary" href="/admin/account">Account</a>
       <form method="post" action="/admin/refresh">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit">Refresh now</button>

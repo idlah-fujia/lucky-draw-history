@@ -64,6 +64,12 @@ class ClaimBackend:
     def write_admins(self, grid: list[list[str]]) -> None:
         raise ClaimSheetError("admin store is read-only")
 
+    def activity_grid(self) -> list[list[str]]:
+        return []
+
+    def append_activity(self, row: list[str]) -> None:
+        raise ClaimSheetError("activity store is read-only")
+
 
 class MemoryClaimBackend(ClaimBackend):
     def __init__(
@@ -76,6 +82,7 @@ class MemoryClaimBackend(ClaimBackend):
         self.events = events or []
         self.claims = claims or []
         self.admins: list[list[str]] = []
+        self.activity: list[list[str]] = []
 
     def entries_grid(self) -> list[list[str]]:
         return [list(row) for row in self.entries]
@@ -95,6 +102,18 @@ class MemoryClaimBackend(ClaimBackend):
     def write_admins(self, grid: list[list[str]]) -> None:
         self.admins = [list(row) for row in grid]
 
+    def activity_grid(self) -> list[list[str]]:
+        return [list(row) for row in self.activity]
+
+    def append_activity(self, row: list[str]) -> None:
+        from app.activity import ACTIVITY_COLUMNS
+
+        if not self.activity:
+            self.activity = [list(ACTIVITY_COLUMNS)]
+        elif [str(cell).strip().lower() for cell in self.activity[0]] != ACTIVITY_COLUMNS:
+            self.activity[0] = list(ACTIVITY_COLUMNS)
+        self.activity.append(list(row))
+
 
 class FileClaimBackend(MemoryClaimBackend):
     """Local JSON fixture for screenshots and development. Not used in production."""
@@ -104,6 +123,7 @@ class FileClaimBackend(MemoryClaimBackend):
         payload = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         super().__init__(payload.get("entries") or [], payload.get("events") or [], payload.get("claims") or [])
         self.admins = payload.get("admins") or []
+        self.activity = payload.get("activity") or []
 
     def _persist(self) -> None:
         payload = {
@@ -111,6 +131,7 @@ class FileClaimBackend(MemoryClaimBackend):
             "events": self.events,
             "claims": self.claims,
             "admins": self.admins,
+            "activity": self.activity,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(payload), encoding="utf-8")
@@ -121,6 +142,10 @@ class FileClaimBackend(MemoryClaimBackend):
 
     def write_admins(self, grid: list[list[str]]) -> None:
         super().write_admins(grid)
+        self._persist()
+
+    def append_activity(self, row: list[str]) -> None:
+        super().append_activity(row)
         self._persist()
 
 
@@ -158,6 +183,36 @@ class GoogleClaimBackend(ClaimBackend):
     def write_admins(self, grid: list[list[str]]) -> None:
         sheets.ensure_tab("Admins")
         sheets.put_tab_values("Admins", grid)
+
+    def activity_grid(self) -> list[list[str]]:
+        sheets.ensure_tab("Activity")
+        try:
+            grid = sheets.get_values("Activity!A1:Z")
+        except sheets.SheetsError as exc:
+            if exc.status == 400:
+                sheets.ensure_tab("Activity")
+                grid = sheets.get_values("Activity!A1:Z")
+            else:
+                raise
+        from app.activity import ACTIVITY_COLUMNS
+
+        if not grid:
+            sheets.put_tab_values("Activity", [ACTIVITY_COLUMNS])
+            return [ACTIVITY_COLUMNS]
+        header = [str(cell).strip().lower() for cell in grid[0]]
+        if header != ACTIVITY_COLUMNS:
+            sheets.put_tab_values("Activity", [ACTIVITY_COLUMNS] + grid[1:])
+            return [ACTIVITY_COLUMNS] + grid[1:]
+        return grid
+
+    def append_activity(self, row: list[str]) -> None:
+        from app.activity import ACTIVITY_COLUMNS
+
+        grid = self.activity_grid()
+        if not grid:
+            sheets.put_tab_values("Activity", [ACTIVITY_COLUMNS, row])
+            return
+        sheets.append_tab_values("Activity", [row])
 
 
 def reset_claim_backend() -> None:
