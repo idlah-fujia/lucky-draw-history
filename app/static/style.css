@@ -808,6 +808,7 @@ a:focus-visible {
   .logo-idlah { width: 90px; }
   .panel-head { flex-direction: column; }
   .hero { grid-template-columns: 1fr; }
+  table tbody { grid-template-columns: 1fr; }
 }
 
 @media (min-width: 768px) and (max-width: 1023px) {
