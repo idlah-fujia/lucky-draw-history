@@ -470,6 +470,9 @@ def save_claim(record: dict[str, str]) -> None:
     invalidate_claim_cache("claims")
     with _grid_lock:
         _grid_cache["claims"] = (time.time(), [list(row) for row in grid])
+    from app.win_status import invalidate_status_cache
+
+    invalidate_status_cache()
 
 
 def claims_configured() -> bool:

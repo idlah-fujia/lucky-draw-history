@@ -164,17 +164,21 @@ def test_claim_mapping_and_precedence():
     assert attached["status_label"] == "In progress"
 
     backend.claims[1][13] = "delivered"
+    from app.claim_sheet import invalidate_claim_cache
     from app.win_status import invalidate_status_cache
 
+    invalidate_claim_cache("claims")
     invalidate_status_cache()
     assert resolve_status("spin:e1") == STATUS_CLAIMED
 
     backend.claims[1][13] = "reopened"
+    invalidate_claim_cache("claims")
     invalidate_status_cache()
     assert resolve_status("spin:e1") == STATUS_UNCLAIMED
 
     backend.claims[1][13] = "submitted"
     backend.claims[1][14] = stamp()
+    invalidate_claim_cache("claims")
     invalidate_status_cache()
     assert resolve_status("spin:e1") == STATUS_SUBMITTED_WIN
 
@@ -507,3 +511,46 @@ def test_admin_status_filter(client):
     assert "Jo Tan" in page.text
     assert "Pat Lee" not in page.text
     assert "status-legend" in page.text
+
+
+def test_status_filter_works_with_pagination(client):
+    _backend()
+    rows = []
+    for index in range(105):
+        rows.append(
+            {
+                "event": "RF1 (1 Jan 2026)",
+                "id_firm": "North Studio",
+                "designer_name": "Robin Ash",
+                "id_number": "11112222",
+                "homeowner": f"Pat {index:03d}",
+                "homeowner_number": "33334444",
+                "item_won": "Oak voucher",
+                "prize_value": "",
+                "win_id": f"pre:p{index:03d}",
+            }
+        )
+    store.set_rows(rows)
+    for index in range(105):
+        status = STATUS_CLAIMED if index >= 100 else STATUS_VOID
+        upsert_status(
+            win_id=f"pre:p{index:03d}",
+            status=status,
+            source="admin",
+            updated_by="break-glass",
+            snapshot=rows[index],
+        )
+    sign_in(client)
+    claimed = client.get("/admin?status=claimed")
+    assert claimed.status_code == 200
+    assert "Pat 100" in claimed.text
+    assert "Pat 104" in claimed.text
+    assert "Pat 000" not in claimed.text
+    assert "Page 1 of 1" in claimed.text
+    voided = client.get("/admin?status=void")
+    assert "Pat 000" in voided.text
+    assert "Pat 099" in voided.text
+    assert "Pat 100" not in voided.text
+    assert "Page 1 of 1" in voided.text
+    assert 'href="/admin?status=void&amp;page=2"' not in voided.text
+    store.set_rows(ROWS)

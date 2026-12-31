@@ -58,6 +58,14 @@ class CountingBackend(MemoryClaimBackend):
         self.calls.append("append_activity_rows")
         return super().append_activity_rows(rows)
 
+    def status_grid(self):
+        self.calls.append("status_grid")
+        return super().status_grid()
+
+    def write_status(self, grid):
+        self.calls.append("write_status")
+        return super().write_status(grid)
+
 
 def _sheet():
     backend = CountingBackend(entries=[ENTRY_HEADER, _entry()], events=_events(), claims=[])
