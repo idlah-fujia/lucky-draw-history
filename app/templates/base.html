@@ -5,26 +5,53 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>{{ title }}</title>
-  <link rel="icon" href="/static/favicon.svg?v={{ static_version }}" type="image/svg+xml">
+  <link rel="icon" href="/static/brand/favicon-32.png?v={{ static_version }}" type="image/png">
+  <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
+  <script src="/static/js/ui.js?v={{ static_version }}" defer></script>
 </head>
-<body>
-  <header class="top">
-    {% if claim_layout %}
-    <span class="brand">IDLah · Reno Fiesta</span>
-    {% else %}
-    <a class="brand" href="/">IDLah · Reno Fiesta</a>
-    {% endif %}
+{% set path = request.url.path %}
+{% set designer_area = path == "/id" or path.startswith("/claim/") %}
+{% set signed_in_nav = role in ["admin", "viewer"] or designer_area %}
+<body class="{% if signed_in_nav %}has-app-nav{% endif %}{% if path in ['/login', '/admin/login', '/login/forgot', '/login/set-password', '/id/login', '/id/login/code'] %} is-auth{% endif %}">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header glass">
+    <div class="shell header-bar">
+      {% if claim_layout %}
+      <span class="brand">
+      {% else %}
+      <a class="brand" href="/">
+      {% endif %}
+        <span class="brand-lockup">
+          <picture>
+            <source srcset="/static/brand/reno-fiesta-logo.webp" type="image/webp">
+            <img class="logo-rf" src="/static/brand/reno-fiesta-logo.png" alt="Reno Fiesta" width="128" height="66">
+          </picture>
+          <picture>
+            <source srcset="/static/brand/idlah-wordmark.webp" type="image/webp">
+            <img class="logo-idlah" src="/static/brand/idlah-wordmark.png" alt="IDLah" width="132" height="39">
+          </picture>
+        </span>
+      {% if claim_layout %}
+      </span>
+      {% else %}
+      </a>
+      {% endif %}
+      {% include "nav.html" %}
+    </div>
   </header>
-  <main>
+  <main id="main" class="shell" tabindex="-1">
     {% block body %}{% endblock %}
   </main>
-  <footer>
-    {% if claim_layout %}
-    <p>Prize claims for Reno Fiesta and IDLah Sure-Win Spin.</p>
-    {% else %}
-    <p>Lucky draw wins for Reno Fiesta and IDLah events in Singapore.</p>
-    {% endif %}
+  <footer class="site-footer">
+    <div class="shell">
+      {% if claim_layout %}
+      <p>Prize claims for Reno Fiesta and IDLah Sure-Win Spin.</p>
+      {% else %}
+      <p>Lucky draw wins for Reno Fiesta and IDLah events in Singapore.</p>
+      {% endif %}
+    </div>
   </footer>
+  {% include "nav_bottom.html" %}
 </body>
 </html>

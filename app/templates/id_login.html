@@ -1,9 +1,16 @@
 {% extends "base.html" %}
 {% block body %}
-<section class="panel narrow">
-  <p class="eyebrow">Designer sign in</p>
-  <h1>Your prize claims</h1>
-  <p class="lede">Enter the email and phone number saved with your Sure-Win Spin entries.</p>
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Designer sign in</p>
+    <h1>Your prize claims</h1>
+    <p class="lede">Enter the email and phone number saved with your Sure-Win Spin entries.</p>
+  </div>
+  <div class="hero-visual lift-card">
+    <img src="/static/brand/otter-home.svg" alt="" width="184" height="201">
+  </div>
+</section>
+<section class="panel narrow lift-card auth-card">
   <form method="post" action="/id/login" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}

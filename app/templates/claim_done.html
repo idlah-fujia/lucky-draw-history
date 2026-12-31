@@ -1,9 +1,16 @@
 {% extends "base.html" %}
 {% block body %}
-<section class="panel narrow">
-  <p class="eyebrow">Claim received</p>
-  <h1>Thank you</h1>
-  <p class="callout" role="status">Your claim is in. Prizes will take up to 4 weeks to be delivered.</p>
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Claim received</p>
+    <h1>Thank you</h1>
+    <p class="callout" role="status">Your claim is in. Prizes will take up to 4 weeks to be delivered.</p>
+  </div>
+  <div class="hero-visual lift-card">
+    <img src="/static/brand/otter-home.svg" alt="" width="184" height="201">
+  </div>
+</section>
+<section class="panel lift-card">
   {% include "claim_win.html" %}
   <p class="status-pill">{{ claim.status_label }}</p>
   <p class="meta">Submitted {{ claim.submitted_display }}</p>

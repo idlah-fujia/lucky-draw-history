@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="panel">
-  <div class="panel-head">
+  <div class="page-head panel-head">
     <div>
       <p class="eyebrow">Designer</p>
       <h1>Your wins</h1>
@@ -13,7 +13,9 @@
     </form>
   </div>
   {% if rows %}
-  <div class="table-wrap">
+  {% set swipe_id = "designer-wins" %}
+  {% include "swipe_toolbar.html" %}
+  <div class="table-wrap" id="designer-wins">
     <table>
       <thead>
         <tr>
@@ -28,7 +30,7 @@
       </thead>
       <tbody>
         {% for row in rows %}
-        <tr>
+        <tr class="row-card lift-card">
           <td data-label="Event">{{ row.event or "—" }}</td>
           <td data-label="Homeowner">{{ row.homeowner_name or "—" }}</td>
           <td data-label="Phone">{{ row.homeowner_phone }}</td>
@@ -41,7 +43,7 @@
           </td>
           <td data-label="Claim">
             {% if row.claim_url and row.status != "void" %}
-              <a href="{{ row.claim_url }}">Claim</a>
+              <a class="claim-link" href="{{ row.claim_url }}">Claim</a>
             {% else %}
               —
             {% endif %}
@@ -52,7 +54,14 @@
     </table>
   </div>
   {% else %}
-    <p class="callout">No wins are listed for this designer yet.</p>
+    <div class="hero">
+      <div class="hero-copy">
+        <p class="callout">No wins are listed for this designer yet.</p>
+      </div>
+      <div class="hero-visual lift-card">
+        <img src="/static/brand/otter-home.svg" alt="" width="184" height="201">
+      </div>
+    </div>
   {% endif %}
 </section>
 {% endblock %}

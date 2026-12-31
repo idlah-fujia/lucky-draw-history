@@ -1,9 +1,16 @@
 {% extends "base.html" %}
 {% block body %}
-<section class="panel narrow">
-  <p class="eyebrow">Admin sign in</p>
-  <h1>Forgot password</h1>
-  <p class="lede">Enter your admin email. If it belongs to an active account, a set-password link is on its way. Check Spam if you do not see it.</p>
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Admin sign in</p>
+    <h1>Forgot password</h1>
+    <p class="lede">Enter your admin email. If it belongs to an active account, a set-password link is on its way. Check Spam if you do not see it.</p>
+  </div>
+  <div class="hero-visual lift-card">
+    <img src="/static/brand/otter-home.svg" alt="" width="184" height="201">
+  </div>
+</section>
+<section class="panel narrow lift-card auth-card">
   <form method="post" action="/login/forgot" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="email">Email</label>

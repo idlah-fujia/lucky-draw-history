@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="panel">
-  <div class="panel-head">
+  <div class="page-head panel-head">
     <div>
       <p class="eyebrow">Admin</p>
       <h1>Status import</h1>
@@ -31,7 +31,9 @@
     <form method="post" action="/admin/status-import/apply">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="token" value="{{ preview.token }}">
-      <div class="table-wrap">
+      {% set swipe_id = "import-rows" %}
+      {% include "swipe_toolbar.html" %}
+      <div class="table-wrap" id="import-rows">
         <table>
           <thead>
             <tr>
@@ -49,7 +51,7 @@
           </thead>
           <tbody>
             {% for row in preview.rows %}
-            <tr>
+            <tr class="row-card lift-card">
               <td data-label="Accept">
                 {% if row.classification in ["needs_review", "ambiguous"] %}
                   <input type="checkbox" name="accept" value="{{ row.line }}" aria-label="Accept line {{ row.line }}">

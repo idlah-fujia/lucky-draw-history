@@ -1,9 +1,16 @@
 {% extends "base.html" %}
 {% block body %}
-<section class="panel narrow">
-  <p class="eyebrow">Admin sign in</p>
-  <h1>Enter the code</h1>
-  {% if notice %}<p class="callout" role="status">{{ notice }}</p>{% endif %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Admin sign in</p>
+    <h1>Enter the code</h1>
+    {% if notice %}<p class="callout" role="status">{{ notice }}</p>{% endif %}
+  </div>
+  <div class="hero-visual lift-card">
+    <img src="/static/brand/otter-cta.svg" alt="" width="184" height="201">
+  </div>
+</section>
+<section class="panel narrow lift-card auth-card">
   <form method="post" action="/login/code" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}

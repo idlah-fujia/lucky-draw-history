@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="panel">
-  <p class="eyebrow">Admin</p>
-  <h1>Prize claim</h1>
-  <p class="status-pill">{{ claim.status_label }}</p>
+  <div class="page-head">
+    <p class="eyebrow">Admin</p>
+    <h1>Prize claim</h1>
+    <p class="status-pill">{{ claim.status_label }}</p>
+  </div>
   <dl class="win-facts">
     <div><dt>Claim</dt><dd>{{ claim.claim_id }}</dd></div>
     <div><dt>Event</dt><dd>{{ claim.event or "—" }}</dd></div>

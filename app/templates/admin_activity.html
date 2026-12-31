@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="panel">
-  <div class="panel-head">
+  <div class="page-head panel-head">
     <div>
       <p class="eyebrow">Admin</p>
       <h1>Activity</h1>
@@ -43,7 +43,9 @@
     <button type="submit" class="secondary">Apply</button>
   </form>
   {% if rows %}
-  <div class="table-wrap">
+  {% set swipe_id = "activity-rows" %}
+  {% include "swipe_toolbar.html" %}
+  <div class="table-wrap" id="activity-rows">
     <table>
       <thead>
         <tr>
@@ -59,7 +61,7 @@
       </thead>
       <tbody>
         {% for row in rows %}
-        <tr>
+        <tr class="row-card lift-card">
           <td data-label="When">{{ row.timestamp }}</td>
           <td data-label="Actor">{{ row.actor_type }}</td>
           <td data-label="Email">{{ row.actor_email or "—" }}</td>
