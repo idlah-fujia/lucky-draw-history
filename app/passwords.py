@@ -11,7 +11,7 @@ SCRYPT_N = 2**14
 SCRYPT_R = 8
 SCRYPT_P = 1
 SCRYPT_DKLEN = 32
-MIN_LENGTH = 12
+MIN_LENGTH = 8
 
 # Small built-in list of very common passwords that also meet the length rule.
 COMMON_PASSWORDS = {
@@ -87,7 +87,7 @@ def password_problem(password: str, confirm: str) -> str:
     if password != confirm:
         return "The two passwords do not match."
     if len(password) < MIN_LENGTH:
-        return "Use at least 12 characters."
+        return "Use at least 8 characters."
     if password.casefold() in COMMON_PASSWORDS:
         return "That password is too common. Choose a different one."
     if password.strip() != password:

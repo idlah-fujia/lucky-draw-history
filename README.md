@@ -47,7 +47,7 @@ The app still starts if those variables are missing. Admin account sign-in needs
 3. After the password is set, any signed-in admin can open `/admin/accounts` to create another admin, disable or enable an account, or send a reset link. Owner accounts cannot be disabled.
 4. `/admin/activity` lists designer, admin, and system events. `/admin/account` lets an admin change their own password.
 
-Passwords are stored only as scrypt hashes. Reset and invite emails never include a password. `/login/code` and `/admin/login/code` redirect to `/login`.
+Passwords must be at least 8 characters and are stored only as scrypt hashes. Common passwords are rejected. Reset and invite emails never include a password. `/login/code` and `/admin/login/code` redirect to `/login`.
 
 ### Admins tab columns
 
