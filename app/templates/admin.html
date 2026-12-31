@@ -9,6 +9,7 @@
     </div>
     <div class="actions">
       <a class="button-link" href="/admin/claims">Prize claims</a>
+      <a class="button-link secondary" href="/admin/status-import">Status import</a>
       <a class="button-link secondary" href="/admin/accounts">Accounts</a>
       <a class="button-link secondary" href="/admin/activity">Activity</a>
       <a class="button-link secondary" href="/admin/account">Account</a>
@@ -34,7 +35,16 @@
     {% if refreshing %}
       <p class="callout">A refresh is running. This page is the last successful snapshot.</p>
     {% endif %}
-    <form method="get" action="/admin" class="filters">
+    <ul class="status-legend" aria-label="Status legend">
+      {% for value, text in status_legend %}
+      <li>
+        {% with status=value, label=text %}
+          {% include "status_badge.html" %}
+        {% endwith %}
+      </li>
+      {% endfor %}
+    </ul>
+    <form method="get" action="/admin" class="filters status-filters">
       <div>
         <label for="q">Search</label>
         <input id="q" name="q" type="search" value="{{ query }}" placeholder="Event, firm, number, name, or prize">
@@ -48,9 +58,19 @@
           {% endfor %}
         </select>
       </div>
+      <div>
+        <label for="status">Status</label>
+        <select id="status" name="status">
+          <option value="" {% if not status %}selected{% endif %}>All statuses</option>
+          {% for value, text in status_choices %}
+          <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ text }}</option>
+          {% endfor %}
+        </select>
+      </div>
       <button type="submit" class="secondary">Apply</button>
     </form>
     {% if rows %}
+      <p id="status-live" class="status-live" aria-live="polite"></p>
       {% include "table.html" %}
       <div class="pager">
         {% if page > 1 %}
@@ -61,6 +81,7 @@
           <a class="button-link secondary" href="/admin?{{ page_query }}{% if page_query %}&{% endif %}page={{ page + 1 }}">Next</a>
         {% endif %}
       </div>
+      <script src="/static/status-edit.js?v={{ static_version }}"></script>
     {% else %}
       <p class="callout">No rows match this search.</p>
     {% endif %}

@@ -79,6 +79,12 @@ class ClaimBackend:
         for row in rows:
             self.append_activity(row)
 
+    def status_grid(self) -> list[list[str]]:
+        return []
+
+    def write_status(self, grid: list[list[str]]) -> None:
+        raise ClaimSheetError("status store is read-only")
+
 
 class MemoryClaimBackend(ClaimBackend):
     def __init__(
@@ -92,6 +98,7 @@ class MemoryClaimBackend(ClaimBackend):
         self.claims = claims or []
         self.admins: list[list[str]] = []
         self.activity: list[list[str]] = []
+        self.status: list[list[str]] = []
 
     def entries_grid(self) -> list[list[str]]:
         return [list(row) for row in self.entries]
@@ -129,6 +136,12 @@ class MemoryClaimBackend(ClaimBackend):
         for row in rows:
             self.activity.append(list(row))
 
+    def status_grid(self) -> list[list[str]]:
+        return [list(row) for row in self.status]
+
+    def write_status(self, grid: list[list[str]]) -> None:
+        self.status = [list(row) for row in grid]
+
 
 class FileClaimBackend(MemoryClaimBackend):
     """Local JSON fixture for screenshots and development. Not used in production."""
@@ -139,6 +152,7 @@ class FileClaimBackend(MemoryClaimBackend):
         super().__init__(payload.get("entries") or [], payload.get("events") or [], payload.get("claims") or [])
         self.admins = payload.get("admins") or []
         self.activity = payload.get("activity") or []
+        self.status = payload.get("status") or []
 
     def _persist(self) -> None:
         payload = {
@@ -147,6 +161,7 @@ class FileClaimBackend(MemoryClaimBackend):
             "claims": self.claims,
             "admins": self.admins,
             "activity": self.activity,
+            "status": self.status,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(payload), encoding="utf-8")
@@ -165,6 +180,10 @@ class FileClaimBackend(MemoryClaimBackend):
 
     def append_activity_rows(self, rows: list[list[str]]) -> None:
         super().append_activity_rows(rows)
+        self._persist()
+
+    def write_status(self, grid: list[list[str]]) -> None:
+        super().write_status(grid)
         self._persist()
 
 
@@ -228,6 +247,24 @@ class GoogleClaimBackend(ClaimBackend):
             return
         sheets.append_tab_values("Activity", [list(row) for row in rows])
 
+    def status_grid(self) -> list[list[str]]:
+        grid = self._read_writable("Status", "Status!A1:Z")
+        from app.win_status import STATUS_COLUMNS
+
+        if not grid:
+            sheets.ensure_tab("Status")
+            sheets.put_tab_values("Status", [STATUS_COLUMNS])
+            return [STATUS_COLUMNS]
+        header = [str(cell).strip().lower() for cell in grid[0]]
+        if header != STATUS_COLUMNS:
+            sheets.put_tab_values("Status", [STATUS_COLUMNS] + grid[1:])
+            return [STATUS_COLUMNS] + grid[1:]
+        return grid
+
+    def write_status(self, grid: list[list[str]]) -> None:
+        sheets.ensure_tab("Status")
+        sheets.put_tab_values("Status", grid)
+
 
 def reset_claim_cache() -> None:
     with _grid_lock:
@@ -254,6 +291,17 @@ def _cached_grid(kind: str, loader) -> list[list[str]]:
     with _grid_lock:
         _grid_cache[kind] = (time.time(), copied)
     return [list(row) for row in copied]
+
+
+def cached_status_grid(*, force: bool = False) -> list[list[str]]:
+    if force:
+        invalidate_claim_cache("status")
+    return _cached_grid("status", claim_backend().status_grid)
+
+
+def remember_status_grid(grid: list[list[str]]) -> None:
+    with _grid_lock:
+        _grid_cache["status"] = (time.time(), [list(row) for row in grid])
 
 
 def reset_claim_backend() -> None:
@@ -422,6 +470,9 @@ def save_claim(record: dict[str, str]) -> None:
     invalidate_claim_cache("claims")
     with _grid_lock:
         _grid_cache["claims"] = (time.time(), [list(row) for row in grid])
+    from app.win_status import invalidate_status_cache
+
+    invalidate_status_cache()
 
 
 def claims_configured() -> bool:

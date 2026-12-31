@@ -34,9 +34,13 @@
           <td data-label="Phone">{{ row.homeowner_phone }}</td>
           <td data-label="Prize">{{ row.prize or "—" }}</td>
           <td data-label="Spin date">{{ row.spin_date or "—" }}</td>
-          <td data-label="Status">{{ row.status }}</td>
+          <td data-label="Status">
+            {% with status=row.status, label=row.status_label %}
+              {% include "status_badge.html" %}
+            {% endwith %}
+          </td>
           <td data-label="Claim">
-            {% if row.claim_url %}
+            {% if row.claim_url and row.status != "void" %}
               <a href="{{ row.claim_url }}">Claim</a>
             {% else %}
               —

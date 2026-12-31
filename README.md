@@ -10,7 +10,7 @@ Winner history is built in memory from three sources:
 
 Designers sign in at `/id/login` with the email and phone saved on the spin sheet. A 6-digit code is emailed only when those details match, and the page always shows the same “code is on its way” message. After sign-in, `/id` lists that designer’s wins. Claim pages at `/claim/{token}` need that designer session; the email link is only a deep link. Admins sign in at `/login` with an email and password. `ADMIN_OWNER_EMAILS` seeds owner accounts. Owners with no password yet use **Forgot password** on `/login` to receive a set-password link. The shared `ADMIN_PASSWORD` break-glass login stays off unless `ADMIN_PASSWORD_LOGIN` is `1`. Submissions are written to a `Claims` tab, admin accounts live on an `Admins` tab, activity is written to an `Activity` tab, and proof files stay off the public site. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
 
-A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, Renocode `lucky_draw[].designer` backfilled from the audit log, or the spin sheet `designer_name`); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. The winner list is a snapshot: the service pulls every configured source when it starts, again every Monday at 19:00 Asia/Singapore, and when an admin uses **Refresh now**. Pages keep showing the last snapshot while a refresh runs. A failed pull keeps the last good list. Designer claim pages read the spin Entries and Claims tabs from a short cache (about 3 minutes) that is cleared as soon as this app writes a claim. Admin account checks use an in-memory copy of the Admins tab, refreshed after every account write and at least every 10 minutes. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
+A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, Renocode `lucky_draw[].designer` backfilled from the audit log, or the spin sheet `designer_name`); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. A Status column after Value shows Unclaimed, Claimed, Submitted, In progress, or Void for every signed-in viewer of a winner list. Admins change a status from the coloured pill dropdown on `/admin`; the new value saves immediately. Designers and staff see the pill only. Admins can also import the old redemption-form CSV from `/admin/status-import`. The winner list is a snapshot: the service pulls every configured source when it starts, again every Monday at 19:00 Asia/Singapore, and when an admin uses **Refresh now**. Pages keep showing the last snapshot while a refresh runs. A failed pull keeps the last good list. Designer claim pages read the spin Entries and Claims tabs from a short cache (about 3 minutes) that is cleared as soon as this app writes a claim. Status tab reads use the same short cache and are cleared as soon as this app writes a status. Admin account checks use an in-memory copy of the Admins tab, refreshed after every account write and at least every 10 minutes. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
 
 ## Run locally
 
@@ -28,7 +28,7 @@ export SUPABASE_URL="https://your-project.supabase.co"
 export SUPABASE_SERVICE_ROLE_KEY="service-role-key"
 # Optional. Same names as the spin site. Share the sheet with the service
 # account as Viewer for history reads. Claim writes need Editor, and the
-# service account must be allowed to add the Claims, Admins, and Activity tabs.
+# service account must be allowed to add the Claims, Admins, Activity, and Status tabs.
 # export GOOGLE_SHEETS_ID="spreadsheet-id"
 # export GOOGLE_SERVICE_ACCOUNT_EMAIL="reader@….iam.gserviceaccount.com"
 # export GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
@@ -61,6 +61,12 @@ Existing rows are kept. Missing new columns are filled on the next write.
 
 The header is created if the tab is empty. Codes, passwords, tokens, full phone numbers, and message bodies are not written. Activity rows are queued and written in batches so a Sheets failure while logging does not block sign-in or claims. Failed writes retry and log the HTTP status code.
 
+### Status tab columns
+
+`win_id`, `status` (`unclaimed` / `claimed` / `submitted` / `in_progress` / `void`), `source` (`import` / `admin`), `updated_at` (SGT ISO), `updated_by`, `note`, `event`, `firm`, `homeowner`, `prize`, `homeowner_phone_last4`
+
+The header is created if the tab is missing. Displayed status prefers an admin row, then the claim-system status for a spin win, then an imported form status, otherwise Unclaimed.
+
 ## Manual test checklist
 
 - Designer `/id/login` still asks for email and phone, then a 6-digit code, and `/id` shows only that designer’s wins.
@@ -72,6 +78,8 @@ The header is created if the tab is empty. Codes, passwords, tokens, full phone 
 - Change a password on `/admin/account` and confirm another browser session is signed out.
 - Confirm `/admin/activity` lists the events above, masks phones to the last 4 digits, and can export CSV.
 - Confirm a designer session still cannot open claim pages for another designer, or admin pages.
+- Confirm the Status column appears after Value on `/admin`, staff lookup results, and `/id`, and that only an admin can save a new status.
+- Upload a fake redemption-form CSV on `/admin/status-import`, check the dry-run preview, then apply and confirm a second apply does not change admin or claim statuses.
 
 The encrypted history files are not in this repository yet. Add them before you expect past winners:
 

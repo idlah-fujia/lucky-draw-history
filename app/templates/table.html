@@ -11,7 +11,34 @@
       {% for row in rows %}
       <tr>
         {% for key, label in fields %}
-        <td data-label="{{ label }}">{{ row[key] or "—" }}</td>
+        <td data-label="{{ label }}">
+          {% if key == "status" %}
+            {% if can_edit_status and row.win_id %}
+            <form method="post" action="/admin/status" class="status-edit">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="win_id" value="{{ row.win_id }}">
+              <input type="hidden" name="q" value="{{ query|default('') }}">
+              <input type="hidden" name="event" value="{{ event|default('') }}">
+              <input type="hidden" name="status_filter" value="{{ status|default('') }}">
+              <label class="sr-only" for="status-{{ row.win_id }}">Status for this win</label>
+              <select id="status-{{ row.win_id }}" name="status" class="status-pill status-badge status-select status-{{ row.status or 'unclaimed' }}" data-win-id="{{ row.win_id }}" data-status="{{ row.status or 'unclaimed' }}">
+                {% for value, text in status_choices %}
+                <option value="{{ value }}" {% if row.status == value %}selected{% endif %}>{{ text }}</option>
+                {% endfor %}
+              </select>
+              <noscript><button type="submit" class="secondary status-save-noscript">Save</button></noscript>
+              <button type="submit" class="secondary status-save-fallback">Save</button>
+              <span class="status-save-msg" role="status"></span>
+            </form>
+            {% else %}
+              {% with status=row.status, label=row.status_label %}
+                {% include "status_badge.html" %}
+              {% endwith %}
+            {% endif %}
+          {% else %}
+            {{ row[key] or "—" }}
+          {% endif %}
+        </td>
         {% endfor %}
       </tr>
       {% endfor %}

@@ -9,7 +9,7 @@ import urllib.parse
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from app.fields import FIELD_KEYS
+from app.fields import STORED_KEYS
 from app.refresh import collect_winner_entries, load_all, public_winner_row
 from app.sheets import READ_SCOPE, WRITE_SCOPE, get_values, put_claims_values, reset_token_cache, sheets_configured
 from app.spin import (
@@ -168,7 +168,7 @@ def test_completed_spin_maps_to_history_columns():
     winners, stats = winners_from_grids([ENTRY_HEADER, _entry()], _events())
     assert stats == {"read": 1, "kept": 1, "excluded": 0}
     row = spin_public_row(winners[0])
-    assert set(row) == set(FIELD_KEYS)
+    assert set(row) == set(STORED_KEYS)
     assert row == {
         "event": "RF32 (14\u201315 Nov 2026)",
         "id_firm": "Supreme Houzz",
@@ -178,6 +178,7 @@ def test_completed_spin_maps_to_history_columns():
         "homeowner_number": HO_A,
         "item_won": "$40 Grab voucher",
         "prize_value": "$40",
+        "win_id": "spin:e1",
     }
 
 
@@ -463,6 +464,7 @@ def test_load_all_keeps_other_sources_when_spin_is_unconfigured(monkeypatch, tmp
             "homeowner_number": HO_B,
             "item_won": "Hamper",
             "prize_value": "",
+            "win_id": "pre:p1",
         }
     ]
 

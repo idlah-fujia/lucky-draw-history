@@ -1,6 +1,6 @@
 import json
 
-from app.fields import FIELD_KEYS
+from app.fields import STORED_KEYS
 from app.crypto_util import encrypt_bytes
 from app.refresh import (
     build_rows,
@@ -158,6 +158,7 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "38168168",
             "item_won": "80 FP",
             "prize_value": "$80",
+            "win_id": "pre:p3",
         },
         {
             "event": "RF25 (14–16 Aug 2026)",
@@ -168,6 +169,7 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "30120121",
             "item_won": "",
             "prize_value": "",
+            "win_id": "rc:RF25:a25[0]",
         },
         {
             "event": "RF25 (14–16 Aug 2026)",
@@ -178,6 +180,7 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "30250252",
             "item_won": "Book",
             "prize_value": "",
+            "win_id": "rc:RF25:aned[0]",
         },
         {
             "event": "RF25 (14–16 Aug 2026)",
@@ -188,6 +191,7 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "30150151",
             "item_won": "Voucher",
             "prize_value": "",
+            "win_id": "rc:RF25:arin[0]",
         },
         {
             "event": "RF23 (11–12 Jul 2026)",
@@ -198,6 +202,7 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "30160161",
             "item_won": "Mug",
             "prize_value": "",
+            "win_id": "rc:b23:RF23:b1[0]",
         },
         {
             "event": "RF22 (27–28 Jun 2026)",
@@ -208,6 +213,7 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "63434567",
             "item_won": "Lamp",
             "prize_value": "",
+            "win_id": "rc:RF22:a22[0]",
         },
         {
             "event": "RF10 (1–2 Nov 2025)",
@@ -218,6 +224,7 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "62342342",
             "item_won": "Voucher",
             "prize_value": "",
+            "win_id": "rc:RF10:asam[0]",
         },
         {
             "event": "RF9 (25–26 Oct 2025)",
@@ -228,9 +235,10 @@ def test_build_rows_matches_original_rules():
             "homeowner_number": "61234567",
             "item_won": "Hamper",
             "prize_value": "",
+            "win_id": "pre:p1",
         },
     ]
-    assert all(set(row) == set(FIELD_KEYS) for row in rows)
+    assert all(set(row) == set(STORED_KEYS) for row in rows)
     assert not any(row["homeowner"] in {"Aaishah Test", "Clara (RF testing)", "Lynn Chiam", "Empty Slot", "Kim Ong", "Old One"} for row in rows)
     assert sum(1 for row in rows if row["homeowner"] == "Jo Tan") == 1
 
@@ -286,6 +294,7 @@ def test_form_csv_is_not_a_source():
             "homeowner_number": "61230000",
             "item_won": "Card",
             "prize_value": "",
+            "win_id": "pre:p9",
         }
     ]
 

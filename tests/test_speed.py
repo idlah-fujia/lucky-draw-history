@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -57,6 +58,14 @@ class CountingBackend(MemoryClaimBackend):
     def append_activity_rows(self, rows):
         self.calls.append("append_activity_rows")
         return super().append_activity_rows(rows)
+
+    def status_grid(self):
+        self.calls.append("status_grid")
+        return super().status_grid()
+
+    def write_status(self, grid):
+        self.calls.append("write_status")
+        return super().write_status(grid)
 
 
 def _sheet():
@@ -267,8 +276,6 @@ def test_snapshot_refresh_does_not_block_admin_page(client, monkeypatch):
 
     def slow():
         started["go"] = True
-        import time
-
         time.sleep(0.4)
         return list(ROWS)
 
@@ -278,3 +285,7 @@ def test_snapshot_refresh_does_not_block_admin_page(client, monkeypatch):
     page = client.get("/admin")
     assert page.status_code == 200
     assert "Pat Lee" in page.text
+    deadline = time.time() + 2
+    while store.refreshing and time.time() < deadline:
+        time.sleep(0.01)
+    assert store.refreshing is False

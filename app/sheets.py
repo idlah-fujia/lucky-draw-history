@@ -1,7 +1,7 @@
 """Google Sheets helper for the Sure-Win Spin spreadsheet.
 
 History reads still use GET. Writes use the full spreadsheets scope
-and may touch only the Claims, Admins, and Activity tabs. Entries, Events,
+and may touch only the Claims, Admins, Activity, and Status tabs. Entries, Events,
 and every other tab stay read-only in this module. Token exchange is the
 only auth POST.
 Environment variables are read on each call so importing the module does
@@ -32,7 +32,8 @@ SHEETS_HOST = "sheets.googleapis.com"
 CLAIMS_TAB = "Claims"
 ADMINS_TAB = "Admins"
 ACTIVITY_TAB = "Activity"
-WRITABLE_TABS = {CLAIMS_TAB, ADMINS_TAB, ACTIVITY_TAB}
+STATUS_TAB = "Status"
+WRITABLE_TABS = {CLAIMS_TAB, ADMINS_TAB, ACTIVITY_TAB, STATUS_TAB}
 
 RETRY_STATUSES = {429, 500, 502, 503, 504}
 MAX_ATTEMPTS = 4
@@ -289,7 +290,7 @@ def _create_tab(tab: str) -> None:
 
 
 def ensure_writable_tabs() -> None:
-    """Check Claims, Admins, and Activity once and create any that are missing."""
+    """Check Claims, Admins, Activity, and Status once and create any that are missing."""
     global _tabs_loaded
     if not sheets_configured():
         return
@@ -307,7 +308,7 @@ def ensure_writable_tabs() -> None:
 
 
 def ensure_tab(tab: str) -> None:
-    """Create Claims, Admins, or Activity when missing. Other tabs are not changed."""
+    """Create Claims, Admins, Activity, or Status when missing. Other tabs are not changed."""
     if tab not in WRITABLE_TABS:
         raise SheetsError("sheet helper refused to create a non-writable tab")
     if not sheets_configured():
