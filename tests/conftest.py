@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -114,8 +115,15 @@ def attach_csrf(test_client: TestClient) -> TestClient:
     return test_client
 
 
+def _wait_for_refresh() -> None:
+    deadline = time.time() + 2
+    while store.refreshing and time.time() < deadline:
+        time.sleep(0.01)
+
+
 @pytest.fixture
 def client():
+    _wait_for_refresh()
     store.set_rows(ROWS, updated_at=datetime(2026, 11, 25, 16, 47, tzinfo=ZoneInfo("Asia/Singapore")))
     lookup_limiter.reset()
     login_limiter.reset()
@@ -135,6 +143,7 @@ def client():
     reset_import_previews()
     with TestClient(app) as test_client:
         yield attach_csrf(test_client)
+    _wait_for_refresh()
     reset_claim_backend()
     reset_claim_cache()
     reset_admin_cache()

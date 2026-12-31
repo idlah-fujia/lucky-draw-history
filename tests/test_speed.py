@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -275,8 +276,6 @@ def test_snapshot_refresh_does_not_block_admin_page(client, monkeypatch):
 
     def slow():
         started["go"] = True
-        import time
-
         time.sleep(0.4)
         return list(ROWS)
 
@@ -286,3 +285,7 @@ def test_snapshot_refresh_does_not_block_admin_page(client, monkeypatch):
     page = client.get("/admin")
     assert page.status_code == 200
     assert "Pat Lee" in page.text
+    deadline = time.time() + 2
+    while store.refreshing and time.time() < deadline:
+        time.sleep(0.01)
+    assert store.refreshing is False
