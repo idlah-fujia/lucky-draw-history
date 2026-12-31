@@ -51,7 +51,9 @@ from app.ratelimit import (
     otp_ip_limiter,
     otp_phone_limiter,
 )
+from app.status_import import reset_import_previews
 from app.store import store
+from app.win_status import reset_status_state
 
 ROWS = [
     {
@@ -63,6 +65,7 @@ ROWS = [
         "homeowner_number": "33334444",
         "item_won": "Oak voucher",
         "prize_value": "",
+        "win_id": "pre:p1",
     },
     {
         "event": "RF2 (2 Feb 2026)",
@@ -73,6 +76,7 @@ ROWS = [
         "homeowner_number": "77778888",
         "item_won": "60 grab",
         "prize_value": "$60",
+        "win_id": "pre:p2",
     },
 ]
 
@@ -127,6 +131,8 @@ def client():
     reset_proof_store()
     reset_mailer()
     reset_token_cache()
+    reset_status_state()
+    reset_import_previews()
     with TestClient(app) as test_client:
         yield attach_csrf(test_client)
     reset_claim_backend()
@@ -136,3 +142,5 @@ def client():
     reset_proof_store()
     reset_mailer()
     reset_token_cache()
+    reset_status_state()
+    reset_import_previews()

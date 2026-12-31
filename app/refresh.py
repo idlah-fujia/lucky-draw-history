@@ -523,6 +523,7 @@ def public_winner_row(entry: dict[str, str]) -> dict[str, str]:
         "homeowner_number": entry["homeowner_number"],
         "item_won": entry["item_won"],
         "prize_value": parse_prize_value(entry["item_won"]),
+        "win_id": entry.get("_source", ""),
     }
 
 

@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow">Admin</p>
+      <h1>Status import</h1>
+      <p class="meta">Upload a CSV export of Lucky Draw Prize Redemption Form (Responses), tab Form responses 1. The file is read in memory and is not stored.</p>
+    </div>
+    <div class="actions">
+      <a class="button-link secondary" href="/admin">Winner history</a>
+    </div>
+  </div>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if notice %}<p class="callout" role="status">{{ notice }}</p>{% endif %}
+  <form method="post" action="/admin/status-import" enctype="multipart/form-data" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="csv_file">CSV file</label>
+    <input id="csv_file" name="csv_file" type="file" accept=".csv,text/csv" required>
+    <button type="submit">Preview matches</button>
+  </form>
+  {% if preview %}
+    <p class="count">
+      {{ preview.counts.total }} form rows.
+      Confident {{ preview.counts.confident }}.
+      Needs review {{ preview.counts.needs_review }}.
+      Ambiguous {{ preview.counts.ambiguous }}.
+      Unmatched {{ preview.counts.unmatched }}.
+    </p>
+    <p><a href="/admin/status-import/preview.csv?token={{ preview.token }}">Download preview CSV</a></p>
+    <form method="post" action="/admin/status-import/apply">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="token" value="{{ preview.token }}">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Accept</th>
+              <th>Line</th>
+              <th>Class</th>
+              <th>Phone</th>
+              <th>Homeowner</th>
+              <th>Prize</th>
+              <th>Given?</th>
+              <th>Proposed status</th>
+              <th>Proposed win</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in preview.rows %}
+            <tr>
+              <td data-label="Accept">
+                {% if row.classification in ["needs_review", "ambiguous"] %}
+                  <input type="checkbox" name="accept" value="{{ row.line }}" aria-label="Accept line {{ row.line }}">
+                {% elif row.classification == "confident" %}
+                  Auto
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+              <td data-label="Line">{{ row.line }}</td>
+              <td data-label="Class">{{ row.classification.replace("_", " ") }}</td>
+              <td data-label="Phone">{{ row.phone_masked }}</td>
+              <td data-label="Homeowner">{{ row.homeowner_name or "—" }}</td>
+              <td data-label="Prize">{{ row.prize or "—" }}</td>
+              <td data-label="Given?">{{ row.given if row.given else "(blank)" }}</td>
+              <td data-label="Proposed status">
+                {% if row.mapped_status %}
+                  {% with status=row.mapped_status, label=row.mapped_label %}
+                    {% include "status_badge.html" %}
+                  {% endwith %}
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+              <td data-label="Proposed win">
+                {% if row.classification == "ambiguous" and row.candidates %}
+                  <select name="win_{{ row.line }}" aria-label="Choose win for line {{ row.line }}">
+                    {% for candidate in row.candidates %}
+                    <option value="{{ candidate.win_id }}" {% if candidate.win_id == row.proposed_win_id %}selected{% endif %}>{{ candidate.label }}</option>
+                    {% endfor %}
+                  </select>
+                {% else %}
+                  {{ row.proposed_label or "—" }}
+                {% endif %}
+              </td>
+              <td data-label="Reason">{{ row.reason }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="claim-actions"><button type="submit">Apply accepted rows</button></p>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

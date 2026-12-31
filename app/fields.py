@@ -1,4 +1,4 @@
-"""The only winner fields this app stores or renders."""
+"""Winner fields this app stores, plus the Status column shown after Value."""
 
 from __future__ import annotations
 
@@ -14,6 +14,10 @@ FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 FIELD_KEYS: tuple[str, ...] = tuple(key for key, _label in FIELDS)
+
+DISPLAY_FIELDS: tuple[tuple[str, str], ...] = FIELDS + (("status", "Status"),)
+
+STORED_KEYS: tuple[str, ...] = FIELD_KEYS + ("win_id",)
 
 
 def empty_row() -> dict[str, str]:

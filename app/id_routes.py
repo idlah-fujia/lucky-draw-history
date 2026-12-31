@@ -12,7 +12,8 @@ from app.activity import log_activity
 from app.claim_mail import send_email
 from app.claim_sheet import claims_by_code, find_designer, list_entries
 from app.claim_token import claims_available, issue_claim_token
-from app.claims import entry_is_claimable, public_win, status_view
+from app.claims import entry_is_claimable, public_win
+from app.win_status import attach_status
 from app.identity import mask_phone, normalize_designer_phone, normalize_email
 from app.id_session import ID_COOKIE, ID_MAX_AGE, issue_id_session, read_id_session
 from app.otp import CODE_SENT, OTP_COOKIE, check_otp, issue_otp
@@ -217,11 +218,8 @@ def id_dashboard(request: Request):
         if not entry_is_claimable(entry) and not claim:
             continue
         win = public_win(entry)
-        status = ""
         claim_url = ""
-        if claim and claim.get("status") != "reopened":
-            status = status_view(claim).get("status_label", "")
-        elif entry_is_claimable(entry) and claims_available():
+        if (not claim or claim.get("status") == "reopened") and entry_is_claimable(entry) and claims_available():
             claim_url = "/claim/" + issue_claim_token(entry.get("code", ""))
         rows.append(
             {
@@ -230,10 +228,15 @@ def id_dashboard(request: Request):
                 "homeowner_phone": mask_phone(entry.get("homeowner_phone", "")),
                 "prize": win.get("prize_label", ""),
                 "spin_date": entry.get("spun_at", "")[:10] or entry.get("event_date", ""),
-                "status": status or "Not claimed",
+                "win_id": f"spin:{entry.get('id') or ''}",
+                "homeowner": win.get("homeowner_name", ""),
+                "homeowner_number": entry.get("homeowner_phone", ""),
+                "id_firm": win.get("id_company", ""),
+                "item_won": win.get("prize_label", ""),
                 "claim_url": claim_url,
             }
         )
+    rows = attach_status(rows)
     return _page(
         request,
         "id_dashboard.html",

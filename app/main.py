@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -56,8 +56,18 @@ from app.csrf import (
     origin_allowed,
     request_is_https,
 )
-from app.fields import FIELDS
+from app.fields import DISPLAY_FIELDS, FIELDS, STORED_KEYS
 from app.phones import normalize_phone, phone_tokens
+from app.status_import import apply_import, get_preview, preview_csv, preview_import
+from app.win_status import (
+    STATUS_LABELS,
+    WIN_STATUSES,
+    StatusError,
+    attach_status,
+    snapshot_from_row,
+    status_label,
+    upsert_status,
+)
 from app.ratelimit import client_ip, login_limiter, lookup_limiter, otp_email_limiter
 from app.session import (
     PHONE_COOKIE,
@@ -449,12 +459,14 @@ def _matches_query(row: dict[str, str], query: str) -> bool:
     return number in phone_tokens(row.get("id_number", "")) | phone_tokens(row.get("homeowner_number", ""))
 
 
-def _admin_page_query(query: str, event: str, page: int) -> str:
+def _admin_page_query(query: str, event: str, status: str, page: int) -> str:
     params = {}
     if query:
         params["q"] = query
     if event:
         params["event"] = event
+    if status:
+        params["status"] = status
     if page > 1:
         params["page"] = str(page)
     return urlencode(params)
@@ -479,7 +491,10 @@ def _filter_rows(rows: list[dict[str, str]], *, phone: str | None, query: str, e
             continue
         if not _matches_query(row, query):
             continue
-        chosen.append({key: row.get(key, "") for key, _label in FIELDS})
+        item = {key: row.get(key, "") for key in STORED_KEYS}
+        item["status"] = row.get("status", "")
+        item["status_label"] = row.get("status_label", "")
+        chosen.append(item)
     return chosen
 
 
@@ -801,7 +816,7 @@ def results(request: Request, q: str = ""):
         notice = LOADING
         visible = []
     else:
-        visible = _filter_rows(rows, phone=number, query=q, event="")
+        visible = attach_status(_filter_rows(rows, phone=number, query=q, event=""))
         notice = NO_MATCH if not q.strip() and not visible else ""
     return _render(
         request,
@@ -810,17 +825,21 @@ def results(request: Request, q: str = ""):
         rows=visible,
         query=q,
         notice=notice,
-        fields=FIELDS,
+        fields=DISPLAY_FIELDS,
         number=number,
         filtered_empty=bool(q.strip()) and not visible and not notice,
+        can_edit_status=False,
     )
 
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin(request: Request, q: str = "", event: str = "", page: int = 1):
+def admin(request: Request, q: str = "", event: str = "", status: str = "", page: int = 1):
     rows, updated, last_error, loaded = store.snapshot()
     options = _event_options(rows)
-    visible = _filter_rows(rows, phone=None, query=q, event=event)
+    visible = attach_status(_filter_rows(rows, phone=None, query=q, event=event))
+    wanted = (status or "").strip().lower()
+    if wanted:
+        visible = [row for row in visible if row.get("status") == wanted]
     page_rows, current, pages = _paginate_rows(visible, page)
     return _render(
         request,
@@ -831,16 +850,206 @@ def admin(request: Request, q: str = "", event: str = "", page: int = 1):
         total=len(rows),
         query=q,
         event=event,
+        status=wanted,
         events=options,
-        fields=FIELDS,
+        fields=DISPLAY_FIELDS,
         updated=format_sgt(updated),
         last_error=last_error,
         loaded=loaded,
         page=current,
         pages=pages,
-        page_query=_admin_page_query(q, event, 0),
+        page_query=_admin_page_query(q, event, wanted, 0),
         refreshing=store.refreshing,
+        can_edit_status=True,
+        status_choices=[(key, STATUS_LABELS[key]) for key in WIN_STATUSES],
+        status_legend=[(key, STATUS_LABELS[key]) for key in WIN_STATUSES],
     )
+
+
+def _admin_actor(request: Request) -> str:
+    account = _admin_account(request) or {}
+    return account.get("email") or "admin"
+
+
+def _find_win(win_id: str) -> dict[str, str] | None:
+    rows, _updated, _err, _loaded = store.snapshot()
+    wanted = (win_id or "").strip()
+    for row in rows:
+        if row.get("win_id") == wanted:
+            return row
+    return None
+
+
+@app.post("/admin/status")
+def admin_status(
+    request: Request,
+    win_id: str = Form(""),
+    status: str = Form(""),
+    csrf_token: str = Form(""),
+    q: str = Form(""),
+    event: str = Form(""),
+    status_filter: str = Form(""),
+):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    win = _find_win(win_id)
+    if win is None:
+        return _render(
+            request,
+            "message.html",
+            status_code=404,
+            title="Not found",
+            heading="Win not found",
+            message="That win is not on the current list.",
+        )
+    current = attach_status([win])[0]
+    old_label = current.get("status_label") or status_label(current.get("status", ""))
+    try:
+        _old, new = upsert_status(
+            win_id=win_id,
+            status=status,
+            source="admin",
+            updated_by=_admin_actor(request),
+            snapshot=snapshot_from_row(win),
+        )
+    except StatusError as exc:
+        return _render(
+            request,
+            "message.html",
+            status_code=exc.status_code,
+            title="Status",
+            heading="Could not save status",
+            message=str(exc),
+        )
+    log_activity(
+        actor_type="admin",
+        actor_email=_admin_actor(request),
+        action="win_status",
+        target=win_id,
+        result="ok",
+        request=request,
+        detail=f"{old_label} -> {status_label(new)}",
+    )
+    target = "/admin"
+    params = []
+    if q:
+        params.append("q=" + quote(q))
+    if event:
+        params.append("event=" + quote(event))
+    if status_filter:
+        params.append("status=" + quote(status_filter))
+    if params:
+        target += "?" + "&".join(params)
+    return RedirectResponse(target, status_code=303)
+
+
+def _import_page(request: Request, *, status_code: int = 200, error: str = "", preview: dict | None = None, notice: str = ""):
+    return _render(
+        request,
+        "admin_status_import.html",
+        status_code=status_code,
+        title="Status import · Admin",
+        error=error,
+        notice=notice,
+        preview=preview,
+    )
+
+
+@app.get("/admin/status-import", response_class=HTMLResponse)
+def admin_status_import(request: Request):
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    return _import_page(request)
+
+
+@app.post("/admin/status-import", response_class=HTMLResponse)
+async def admin_status_import_preview(request: Request, csrf_token: str = Form(""), csv_file: UploadFile = File(None)):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    if csv_file is None:
+        return _import_page(request, status_code=400, error="Choose a CSV export of the redemption form.")
+    payload = await csv_file.read()
+    if not payload:
+        return _import_page(request, status_code=400, error="The uploaded file was empty.")
+    rows, _updated, _err, loaded = store.snapshot()
+    if not loaded:
+        return _import_page(request, status_code=503, error="Winner history is not loaded yet.")
+    try:
+        preview = preview_import(payload, rows)
+    except ValueError as exc:
+        return _import_page(request, status_code=400, error=str(exc))
+    except Exception:
+        logger.exception("status import preview failed")
+        return _import_page(request, status_code=400, error="The CSV could not be read.")
+    return _import_page(request, preview=preview)
+
+
+@app.get("/admin/status-import/preview.csv")
+def admin_status_import_csv(request: Request, token: str = ""):
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    preview = get_preview(token)
+    if preview is None:
+        return _import_page(request, status_code=400, error="This preview expired. Upload the CSV again.")
+    return Response(
+        content=preview_csv(preview),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="status-import-preview.csv"'},
+    )
+
+
+@app.post("/admin/status-import/apply")
+async def admin_status_import_apply(request: Request):
+    form = await request.form()
+    rejected = _csrf_token_rejected(request, str(form.get("csrf_token") or ""))
+    if rejected is not None:
+        return rejected
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    token = str(form.get("token") or "")
+    preview = get_preview(token)
+    if preview is None:
+        return _import_page(request, status_code=400, error="This preview expired. Upload the CSV again.")
+    accepted = {str(value) for value in form.getlist("accept")}
+    chosen = {}
+    for row in preview["rows"]:
+        line = str(row.get("line", ""))
+        picked = str(form.get(f"win_{line}") or "")
+        if picked:
+            chosen[line] = picked
+    try:
+        result = apply_import(token, accepted_lines=accepted, chosen_wins=chosen, actor=_admin_actor(request))
+    except ValueError as exc:
+        return _import_page(request, status_code=400, error=str(exc), preview=preview)
+    except StatusError as exc:
+        return _import_page(request, status_code=exc.status_code, error=str(exc), preview=preview)
+    for change in result.get("changes") or []:
+        log_activity(
+            actor_type="admin",
+            actor_email=_admin_actor(request),
+            action="win_status_import",
+            target=change.get("win_id", ""),
+            result="ok",
+            request=request,
+            detail=f"{status_label(change.get('old', ''))} -> {status_label(change.get('new', ''))}",
+        )
+    notice = (
+        f"Wrote {result['written']} status "
+        + ("row" if result["written"] == 1 else "rows")
+        + f". Skipped {result['skipped']}. Unchanged {result['unchanged']}."
+    )
+    return _import_page(request, notice=notice, preview=preview)
 
 
 def _require_admin_account(request: Request):

@@ -350,6 +350,7 @@ def public_winner_row(entry: dict[str, str]) -> dict[str, str]:
         "homeowner_number": entry.get("homeowner_number", ""),
         "item_won": prize,
         "prize_value": parse_prize_value(prize),
+        "win_id": entry.get("_source", ""),
     }
 
 
