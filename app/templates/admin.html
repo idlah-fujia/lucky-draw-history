@@ -70,6 +70,7 @@
       <button type="submit" class="secondary">Apply</button>
     </form>
     {% if rows %}
+      <p id="status-live" class="status-live" aria-live="polite"></p>
       {% include "table.html" %}
       <div class="pager">
         {% if page > 1 %}
@@ -80,6 +81,7 @@
           <a class="button-link secondary" href="/admin?{{ page_query }}{% if page_query %}&{% endif %}page={{ page + 1 }}">Next</a>
         {% endif %}
       </div>
+      <script src="/static/status-edit.js?v={{ static_version }}"></script>
     {% else %}
       <p class="callout">No rows match this search.</p>
     {% endif %}

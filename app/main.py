@@ -163,7 +163,7 @@ async def lifespan(_app: FastAPI):
 def _static_version() -> str:
     digest = hashlib.sha256()
     static_dir = BASE / "static"
-    for name in ("style.css", "favicon.svg"):
+    for name in ("style.css", "favicon.svg", "status-edit.js"):
         path = static_dir / name
         try:
             digest.update(path.read_bytes())
@@ -276,6 +276,10 @@ def _wants_html_page(request: Request) -> bool:
         return False
     accept = request.headers.get("accept", "")
     return "text/html" in accept or "application/xhtml+xml" in accept
+
+
+def _wants_json(request: Request) -> bool:
+    return "application/json" in (request.headers.get("accept") or "")
 
 
 def _is_public(path: str) -> bool:
@@ -896,8 +900,11 @@ def admin_status(
     blocked = _require_admin_account(request)
     if blocked is not None:
         return blocked
+    wants_json = _wants_json(request)
     win = _find_win(win_id)
     if win is None:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": "That win is not on the current list."}, status_code=404)
         return _render(
             request,
             "message.html",
@@ -917,6 +924,8 @@ def admin_status(
             snapshot=snapshot_from_row(win),
         )
     except StatusError as exc:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=exc.status_code)
         return _render(
             request,
             "message.html",
@@ -934,6 +943,17 @@ def admin_status(
         request=request,
         detail=f"{old_label} -> {status_label(new)}",
     )
+    if wants_json:
+        return JSONResponse(
+            {
+                "ok": True,
+                "win_id": win_id,
+                "status": new,
+                "status_label": status_label(new),
+                "old": current.get("status") or "unclaimed",
+                "old_label": old_label,
+            }
+        )
     target = "/admin"
     params = []
     if q:

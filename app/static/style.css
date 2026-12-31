@@ -229,8 +229,11 @@ textarea {
   font-weight: 700;
 }
 
-.status-badge {
+.status-badge,
+.status-pill.status-badge,
+select.status-select {
   display: inline-block;
+  margin: 0;
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 0.82rem;
@@ -240,6 +243,19 @@ textarea {
   border: 1px solid #cfc3b2;
   background: #fffdf8;
   color: #1c1915;
+}
+
+select.status-select {
+  width: auto;
+  min-width: 8.6rem;
+  min-height: 44px;
+  padding: 8px 28px 8px 12px;
+  cursor: pointer;
+}
+
+select.status-select:focus {
+  outline: 3px solid rgba(29, 74, 56, 0.45);
+  outline-offset: 2px;
 }
 
 .status-unclaimed {
@@ -286,18 +302,51 @@ textarea {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  margin-top: 8px;
+  margin: 0;
 }
 
-.status-edit select {
+.status-save-fallback {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.status-edit:focus-within .status-save-fallback {
+  position: static;
   width: auto;
-  min-width: 9rem;
-  padding: 8px 10px;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  min-height: 44px;
+  padding: 8px 12px;
 }
 
-.status-edit button {
-  min-height: 40px;
-  padding: 8px 12px;
+html.js .status-save-fallback {
+  display: none;
+}
+
+.status-save-msg {
+  color: var(--brand-deep);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.status-save-msg.is-error {
+  color: var(--danger);
+}
+
+.status-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
 }
 
 .sr-only {
@@ -424,14 +473,12 @@ th {
     flex-wrap: wrap;
     align-items: center;
   }
-  table td[data-label="Status"] .status-badge {
+  table td[data-label="Status"] .status-badge,
+  table td[data-label="Status"] .status-edit {
     margin-left: auto;
     flex: 0 0 auto;
-    white-space: nowrap;
   }
   table td[data-label="Status"] .status-edit {
-    flex: 1 0 100%;
-    margin: 8px 0 0 42%;
     justify-content: flex-end;
   }
 }

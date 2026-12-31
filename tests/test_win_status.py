@@ -402,17 +402,33 @@ def test_admin_only_edit_and_import(client):
     client.post("/login", data={"password": PASSWORD}, follow_redirects=False)
     page = client.get("/admin")
     assert page.status_code == 200
-    assert "status-badge" in page.text
+    assert "status-select" in page.text
+    assert 'name="status"' in page.text
+    assert 'data-status="unclaimed"' in page.text
+    assert "Save</button>" in page.text
     assert "Unclaimed" in page.text
     assert "Claimed" in page.text
+    missing_csrf = client.raw_post(
+        "/admin/status",
+        data={"win_id": "pre:p1", "status": "claimed"},
+        headers={"Accept": "application/json"},
+        follow_redirects=False,
+    )
+    assert missing_csrf.status_code == 403
     saved = client.post(
         "/admin/status",
         data={"win_id": "pre:p1", "status": "claimed"},
+        headers={"Accept": "application/json"},
         follow_redirects=False,
     )
-    assert saved.status_code == 303
+    assert saved.status_code == 200
+    payload = saved.json()
+    assert payload["ok"] is True
+    assert payload["status"] == "claimed"
+    assert payload["status_label"] == "Claimed"
     listing = client.get("/admin")
     assert "status-claimed" in listing.text
+    assert 'data-status="claimed"' in listing.text
     actions = [row["action"] for row in list_activity()]
     assert "win_status" in actions
     detail = next(row["detail"] for row in list_activity() if row["action"] == "win_status")
@@ -459,6 +475,8 @@ def test_badges_on_staff_results_and_designer_dashboard(client, monkeypatch):
     results = client.get("/results")
     assert "Status" in results.text
     assert "status-badge" in results.text
+    assert "status-pill" in results.text
+    assert "status-select" not in results.text
     assert "Unclaimed" in results.text
 
     from app.claim_mail import set_mail_sender
@@ -473,6 +491,8 @@ def test_badges_on_staff_results_and_designer_dashboard(client, monkeypatch):
     dash = client.get("/id")
     assert dash.status_code == 200
     assert "status-badge" in dash.text
+    assert "status-pill" in dash.text
+    assert "status-select" not in dash.text
     assert "Unclaimed" in dash.text
     assert "Not claimed" not in dash.text
     posted = client.post("/admin/status", data={"win_id": "spin:e1", "status": "claimed"}, follow_redirects=False)
