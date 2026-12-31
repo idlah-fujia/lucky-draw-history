@@ -6,6 +6,7 @@ from app.activity import list_activity
 from app.admin_store import add_admin, find_admin, set_password
 from app.claim_mail import sent_messages, set_mail_sender
 from app.claim_sheet import MemoryClaimBackend, set_claim_backend
+from app.passwords import password_problem
 from app.reset_token import RESET_TTL
 from tests.test_spin import ENTRY_HEADER, ID_A, _entry, _events
 
@@ -210,3 +211,80 @@ def test_designer_flow_still_requires_phone(client, monkeypatch):
     assert stored is not None
     assert stored.get("password_hash", "").startswith("scrypt$")
     assert OWNER_PASSWORD not in stored.get("password_hash", "")
+
+
+def test_password_minimum_is_eight_characters():
+    assert password_problem("shortpw", "shortpw") == "Use at least 8 characters."
+    assert password_problem("lucky8ok", "lucky8ok") == ""
+    assert password_problem("password1234", "password1234") == "That password is too common. Choose a different one."
+    assert password_problem("lucky8ok", "lucky8o!") == "The two passwords do not match."
+
+
+def test_seven_char_password_is_rejected_and_eight_char_is_accepted(client, monkeypatch):
+    _ready(monkeypatch)
+    add_admin(email=ADMIN, name="Eden", created_by=OWNER)
+    client.post("/login", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
+    sent = client.post("/admin/accounts/reset", data={"email": ADMIN}, follow_redirects=False)
+    assert sent.status_code == 303
+    token = _token_from_mail()
+    page = client.get(f"/login/set-password?token={token}")
+    assert page.status_code == 200
+    assert "at least 8 characters" in page.text
+    assert 'minlength="8"' in page.text
+    assert 'minlength="12"' not in page.text
+
+    short = client.post(
+        "/login/set-password",
+        data={"token": token, "password": "shortpw", "confirm": "shortpw"},
+        follow_redirects=False,
+    )
+    assert short.status_code == 400
+    assert "Use at least 8 characters." in short.text
+
+    common = client.post(
+        "/login/set-password",
+        data={"token": token, "password": "password1234", "confirm": "password1234"},
+        follow_redirects=False,
+    )
+    assert common.status_code == 400
+    assert "too common" in common.text
+
+    mismatch = client.post(
+        "/login/set-password",
+        data={"token": token, "password": "lucky8ok", "confirm": "lucky8o!"},
+        follow_redirects=False,
+    )
+    assert mismatch.status_code == 400
+    assert "do not match" in mismatch.text
+
+    saved = client.post(
+        "/login/set-password",
+        data={"token": token, "password": "lucky8ok", "confirm": "lucky8ok"},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    client.post("/logout", follow_redirects=False)
+    signed_in = client.post("/login", data={"email": ADMIN, "password": "lucky8ok"}, follow_redirects=False)
+    assert signed_in.status_code == 303
+    account = client.get("/admin/account")
+    assert account.status_code == 200
+    assert 'minlength="8"' in account.text
+    assert 'minlength="12"' not in account.text
+
+    too_short = client.post(
+        "/admin/account/password",
+        data={"current": "lucky8ok", "password": "shortpw", "confirm": "shortpw"},
+        follow_redirects=False,
+    )
+    assert too_short.status_code == 400
+    assert "Use at least 8 characters." in too_short.text
+
+    changed = client.post(
+        "/admin/account/password",
+        data={"current": "lucky8ok", "password": "lucky8no", "confirm": "lucky8no"},
+        follow_redirects=False,
+    )
+    assert changed.status_code == 303
+    client.post("/logout", follow_redirects=False)
+    again = client.post("/login", data={"email": ADMIN, "password": "lucky8no"}, follow_redirects=False)
+    assert again.status_code == 303
