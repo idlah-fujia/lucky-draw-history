@@ -1,0 +1,26 @@
+{% set path = request.url.path %}
+{% set signed_admin = role == "admin" %}
+{% set signed_viewer = role == "viewer" %}
+{% set designer_area = path == "/id" or path.startswith("/claim/") %}
+{% set staff_area = signed_admin or signed_viewer %}
+{% set show_nav = (staff_area or designer_area) and path not in ["/login", "/admin/login", "/login/forgot", "/login/set-password", "/id/login", "/id/login/code"] %}
+
+{% if show_nav %}
+<nav class="nav-desktop glass" aria-label="Primary">
+  <ul>
+    {% if designer_area %}
+      <li><a href="/id" {% if path == "/id" %}aria-current="page"{% endif %}>Your wins</a></li>
+    {% elif signed_admin %}
+      <li><a href="/admin" {% if path == "/admin" %}aria-current="page"{% endif %}>Winners</a></li>
+      <li><a href="/admin/claims" {% if path.startswith("/admin/claims") %}aria-current="page"{% endif %}>Claims</a></li>
+      <li><a href="/admin/status-import" {% if path.startswith("/admin/status-import") %}aria-current="page"{% endif %}>Import</a></li>
+      <li><a href="/admin/accounts" {% if path.startswith("/admin/accounts") or path.startswith("/admin/admins") %}aria-current="page"{% endif %}>Accounts</a></li>
+      <li><a href="/admin/activity" {% if path.startswith("/admin/activity") %}aria-current="page"{% endif %}>Activity</a></li>
+      <li><a href="/admin/account" {% if path == "/admin/account" %}aria-current="page"{% endif %}>Account</a></li>
+      <li><a href="/" {% if path == "/" or path == "/results" %}aria-current="page"{% endif %}>Lookup</a></li>
+    {% else %}
+      <li><a href="/" {% if path == "/" or path == "/results" %}aria-current="page"{% endif %}>Lookup</a></li>
+    {% endif %}
+  </ul>
+</nav>
+{% endif %}

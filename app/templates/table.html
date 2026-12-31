@@ -1,4 +1,6 @@
-<div class="table-wrap">
+{% set swipe_id = swipe_id|default("winner-rows") %}
+{% include "swipe_toolbar.html" %}
+<div class="table-wrap" id="{{ swipe_id }}">
   <table>
     <thead>
       <tr>
@@ -9,7 +11,7 @@
     </thead>
     <tbody>
       {% for row in rows %}
-      <tr>
+      <tr class="row-card lift-card">
         {% for key, label in fields %}
         <td data-label="{{ label }}">
           {% if key == "status" %}

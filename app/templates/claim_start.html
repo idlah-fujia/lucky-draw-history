@@ -1,9 +1,16 @@
 {% extends "base.html" %}
 {% block body %}
-<section class="panel narrow">
-  <p class="eyebrow">Prize claim</p>
-  <h1>Claim this prize</h1>
-  <p class="lede">Check the win below. Start the claim only after the homeowner has placed the 5–10% renovation deposit with the ID firm.</p>
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">Prize claim</p>
+    <h1>Claim this prize</h1>
+    <p class="lede">Check the win below. Start the claim only after the homeowner has placed the 5–10% renovation deposit with the ID firm.</p>
+  </div>
+  <div class="hero-visual lift-card">
+    <img src="/static/brand/otter-cta.svg" alt="" width="184" height="201">
+  </div>
+</section>
+<section class="panel lift-card">
   {% include "claim_win.html" %}
   <form method="post" action="/claim/{{ token }}/start" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

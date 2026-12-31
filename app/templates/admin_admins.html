@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <section class="panel">
-  <div class="panel-head">
+  <div class="page-head panel-head">
     <div>
       <p class="eyebrow">Owner</p>
       <h1>Admins</h1>
@@ -22,7 +22,9 @@
     </select>
     <button type="submit">Add admin</button>
   </form>
-  <div class="table-wrap">
+  {% set swipe_id = "admin-rows" %}
+  {% include "swipe_toolbar.html" %}
+  <div class="table-wrap" id="admin-rows">
     <table>
       <thead>
         <tr>
@@ -35,7 +37,7 @@
       </thead>
       <tbody>
         {% for row in rows %}
-        <tr>
+        <tr class="row-card lift-card">
           <td data-label="Email">{{ row.email }}</td>
           <td data-label="Name">{{ row.name or "—" }}</td>
           <td data-label="Role">{{ row.role }}</td>

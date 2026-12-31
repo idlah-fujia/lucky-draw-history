@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block body %}
-<section class="panel narrow">
-  <p class="eyebrow">Step 2 of 2</p>
-  <h1>Declaration and terms</h1>
-  <p class="lede">Read the declaration and terms, then tick both boxes to submit.</p>
+<section class="panel">
+  <div class="page-head">
+    <p class="eyebrow">Step 2 of 2</p>
+    <h1>Declaration and terms</h1>
+    <p class="lede">Read the declaration and terms, then tick both boxes to submit.</p>
+  </div>
   {% include "claim_win.html" %}
   <p class="meta">Delivery address</p>
   <p class="callout">{{ address }}</p>

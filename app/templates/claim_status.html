@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block body %}
-<section class="panel narrow">
-  <p class="eyebrow">Prize claim</p>
-  <h1>Claim status</h1>
+<section class="panel">
+  <div class="page-head">
+    <p class="eyebrow">Prize claim</p>
+    <h1>Claim status</h1>
+  </div>
   {% include "claim_win.html" %}
   <p class="status-pill">{{ claim.status_label }}</p>
   <dl class="win-facts">
