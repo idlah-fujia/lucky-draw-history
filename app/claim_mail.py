@@ -41,6 +41,9 @@ def notify_recipients() -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+TEST_CLAIM_NOTIFY_TO = ["fujia@idlah.sg"]
+
+
 def _from_address() -> str:
     return os.environ.get("EMAIL_FROM", "").strip() or os.environ.get("SMTP_USER", "").strip() or "noreply@history.renofiesta.sg"
 
@@ -89,23 +92,39 @@ def send_email(*, to: list[str], subject: str, body: str) -> bool:
     return True
 
 
-def notify_admins(*, claim_id: str, event: str, prize: str, designer_name: str, id_company: str, homeowner_name: str, admin_url: str) -> None:
-    body = "\n".join(
-        [
-            "A designer submitted a Sure-Win Spin prize claim.",
-            "",
-            f"Claim: {claim_id}",
-            f"Event: {event}",
-            f"Prize: {prize}",
-            f"Designer: {designer_name}",
-            f"ID firm: {id_company}",
-            f"Homeowner: {homeowner_name}",
-            "",
-            f"Open the admin view: {admin_url}",
-            "Proof files are in the admin view and are not attached to this email.",
-        ]
-    )
-    send_email(to=notify_recipients(), subject=f"Prize claim submitted · {claim_id}", body=body)
+def notify_admins(
+    *,
+    claim_id: str,
+    event: str,
+    prize: str,
+    designer_name: str,
+    id_company: str,
+    homeowner_name: str,
+    admin_url: str,
+    test: bool = False,
+) -> None:
+    lines = [
+        "A designer submitted a Sure-Win Spin prize claim.",
+        "",
+        f"Claim: {claim_id}",
+        f"Event: {event}",
+        f"Prize: {prize}",
+        f"Designer: {designer_name}",
+        f"ID firm: {id_company}",
+        f"Homeowner: {homeowner_name}",
+        "",
+        f"Open the admin view: {admin_url}",
+        "Proof files are in the admin view and are not attached to this email.",
+    ]
+    if test:
+        lines.insert(0, "TEST claim. This is not a live prize fulfilment.")
+        lines.insert(1, "")
+    subject = f"Prize claim submitted · {claim_id}"
+    if test:
+        subject = f"[TEST] {subject}"
+        send_email(to=list(TEST_CLAIM_NOTIFY_TO), subject=subject, body="\n".join(lines))
+        return
+    send_email(to=notify_recipients(), subject=subject, body="\n".join(lines))
 
 
 def notify_designer(*, to: str, prize: str, status_url: str) -> None:

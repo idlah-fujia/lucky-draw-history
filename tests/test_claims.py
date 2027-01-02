@@ -11,7 +11,13 @@ from app.claim_sheet import CLAIM_COLUMNS, MemoryClaimBackend, find_entry_by_cod
 from app.claim_storage import LocalProofStore, reset_proof_store
 from app.claim_token import issue_claim_token, verify_claim_token
 from app.claim_upload import sniff_proof, validate_uploads, UploadError
-from app.claims import STATUS_IN_PROGRESS, effective_status
+from app.claims import (
+    CLAIM_TEST_ALLOWED_ENTRY_IDS,
+    CLAIM_TEST_ALLOWED_SPIN_CODES,
+    STATUS_IN_PROGRESS,
+    effective_status,
+    entry_is_claimable,
+)
 from tests.conftest import attach_csrf
 from tests.test_spin import ENTRY_HEADER, EVENT_HEADER, HO_A, ID_A, _entry, _events
 
@@ -421,3 +427,196 @@ def test_local_proof_store_round_trip(tmp_path):
     data, mime = store.read("abc.jpg")
     assert data == JPEG
     assert mime == "image/jpeg"
+
+
+TEST_DESIGNER_EMAIL = "fujia+designertest@idlah.sg"
+TEST_DESIGNER_PHONE = "8" + "000" + "9000"
+TEST_HOMEOWNER_PHONE = "8" + "000" + "9001"
+
+
+def _test_designer_entry(**overrides) -> list[str]:
+    values = {
+        "id": "TEST-designer-view-1",
+        "code": "TESTDV01",
+        "event_slug": "test-designer-view",
+        "event_name": "TEST – designer view",
+        "event_edition": "",
+        "homeowner_name": "Test Home",
+        "homeowner_phone": TEST_HOMEOWNER_PHONE,
+        "designer_name": "Test Designer",
+        "designer_phone": TEST_DESIGNER_PHONE,
+        "designer_email": TEST_DESIGNER_EMAIL,
+        "prize_label": "$40 Grab voucher",
+    }
+    values.update(overrides)
+    return _entry(**values)
+
+
+def _test_claim_backend(*entries: list[str]) -> MemoryClaimBackend:
+    rows = list(entries) or [
+        _test_designer_entry(),
+        _test_designer_entry(id="TEST-designer-view-2", code="TESTDV02", homeowner_name="Test Home Two"),
+    ]
+    backend = MemoryClaimBackend(
+        entries=[ENTRY_HEADER, *rows],
+        events=_events() + [["test-designer-view", "TEST – designer view", "2026-12-20", "2026-12-20", "", "yes", ""]],
+        claims=[],
+    )
+    set_claim_backend(backend)
+    return backend
+
+
+def _ready_test_claims(monkeypatch, tmp_path, *entries: list[str]):
+    monkeypatch.setenv("CLAIM_LINK_SECRET", SECRET)
+    monkeypatch.setenv("CLAIM_UPLOAD_DIR", str(tmp_path / "proofs"))
+    monkeypatch.setenv("CLAIM_BASE_URL", "https://history.renofiesta.sg")
+    monkeypatch.setenv("CLAIM_NOTIFY_TO", "eden@idlah.sg,fujia@idlah.sg")
+    reset_proof_store()
+    return _test_claim_backend(*entries)
+
+
+def test_allowlist_constants_cover_the_two_test_entries():
+    assert CLAIM_TEST_ALLOWED_ENTRY_IDS == {"TEST-designer-view-1", "TEST-designer-view-2"}
+    assert CLAIM_TEST_ALLOWED_SPIN_CODES == {"TESTDV01", "TESTDV02"}
+
+
+def test_allowlisted_test_entries_are_claimable_and_others_stay_blocked(monkeypatch, tmp_path):
+    _ready_test_claims(
+        monkeypatch,
+        tmp_path,
+        _test_designer_entry(),
+        _test_designer_entry(id="TEST-designer-view-2", code="TESTDV02"),
+        _test_designer_entry(id="other-test-event", code="TESTXX01"),
+        _entry(
+            id="other-8000",
+            code="FAKE8000",
+            homeowner_phone=TEST_HOMEOWNER_PHONE,
+            designer_phone=TEST_DESIGNER_PHONE,
+            designer_email=TEST_DESIGNER_EMAIL,
+        ),
+        _entry(id="live-win", code="ABCD2345"),
+    )
+    from app.claim_sheet import find_entry_by_code
+
+    assert entry_is_claimable(find_entry_by_code("TESTDV01"))
+    assert entry_is_claimable(find_entry_by_code("TESTDV02"))
+    assert entry_is_claimable(find_entry_by_code("ABCD2345"))
+    assert not entry_is_claimable(find_entry_by_code("TESTXX01"))
+    assert not entry_is_claimable(find_entry_by_code("FAKE8000"))
+
+
+def test_allowlisted_test_designer_can_open_and_submit_claim(client, monkeypatch, tmp_path):
+    _ready_test_claims(monkeypatch, tmp_path)
+    set_mail_sender(lambda _message: None)
+    _sign_in_designer(client, email=TEST_DESIGNER_EMAIL, phone=TEST_DESIGNER_PHONE)
+
+    dash = client.get("/id")
+    assert dash.status_code == 200
+    assert dash.text.count("Click here to claim") == 2
+    token = issue_claim_token("TESTDV01", SECRET)
+    assert f"/claim/{token}" in dash.text
+
+    landing = client.get(f"/claim/{token}")
+    assert landing.status_code == 200
+    assert "Claim this prize" in landing.text
+    assert "Test Home" in landing.text
+
+    submitted = _submit_flow(client, token)
+    assert submitted.status_code == 303
+    rows = list_claims()
+    assert len(rows) == 1
+    assert rows[0]["spin_code"] == "TESTDV01"
+    assert rows[0]["status"] == "submitted"
+
+    second = issue_claim_token("TESTDV02", SECRET)
+    opened = client.get(f"/claim/{second}")
+    assert opened.status_code == 200
+    assert "Claim this prize" in opened.text
+
+    by_id = issue_claim_token("spin:TEST-designer-view-1", SECRET)
+    status = client.get(f"/claim/{by_id}")
+    assert status.status_code == 200
+    assert "Claim status" in status.text
+
+
+def test_other_test_and_8000_entries_still_cannot_be_claimed(client, monkeypatch, tmp_path):
+    _ready_test_claims(
+        monkeypatch,
+        tmp_path,
+        _test_designer_entry(id="other-test-event", code="TESTXX01"),
+        _entry(
+            id="other-8000",
+            code="FAKE8000",
+            homeowner_phone=TEST_HOMEOWNER_PHONE,
+            designer_phone=TEST_DESIGNER_PHONE,
+            designer_email=TEST_DESIGNER_EMAIL,
+        ),
+        _entry(
+            id="other-test-rf33",
+            code="TESTRF33",
+            event_slug="test-rf33",
+            event_name="Test - RF33",
+            designer_phone=TEST_DESIGNER_PHONE,
+            designer_email=TEST_DESIGNER_EMAIL,
+        ),
+    )
+    _sign_in_designer(client, email=TEST_DESIGNER_EMAIL, phone=TEST_DESIGNER_PHONE)
+    for code in ("TESTXX01", "FAKE8000", "TESTRF33"):
+        blocked = client.get(f"/claim/{issue_claim_token(code, SECRET)}", headers=BROWSER)
+        assert blocked.status_code == 404
+        assert "This claim link is not valid for a prize claim." in blocked.text
+
+
+def test_test_claim_notifies_only_fujia_with_test_subject(client, monkeypatch, tmp_path):
+    _ready_test_claims(monkeypatch, tmp_path)
+    sent = []
+    set_mail_sender(lambda message: sent.append(message))
+    _sign_in_designer(client, email=TEST_DESIGNER_EMAIL, phone=TEST_DESIGNER_PHONE)
+    set_mail_sender(lambda message: sent.append(message))
+    token = issue_claim_token("TESTDV01", SECRET)
+    assert _submit_flow(client, token).status_code == 303
+
+    admin_mail = next(message for message in sent if "Prize claim submitted" in message["Subject"])
+    assert admin_mail["Subject"].startswith("[TEST]")
+    recipients = [part.strip() for part in admin_mail["To"].split(",")]
+    assert recipients == ["fujia@idlah.sg"]
+    assert "eden@idlah.sg" not in admin_mail["To"]
+    assert "TEST claim" in admin_mail.get_content()
+
+    designer_mail = next(message for message in sent if message["Subject"] == "Prize claim received")
+    assert designer_mail["To"] == TEST_DESIGNER_EMAIL
+
+    from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
+
+    ensure_test_admin()
+    client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    listing = client.get("/admin/claims")
+    assert listing.status_code == 200
+    assert "claim-test-badge" in listing.text
+    assert "TEST" in listing.text
+    claim_id = list_claims()[0]["claim_id"]
+    detail = client.get(f"/admin/claims/{claim_id}")
+    assert detail.status_code == 200
+    assert "claim-test-badge" in detail.text
+
+
+def test_live_claim_notifications_stay_unchanged(client, monkeypatch, tmp_path):
+    _ready(monkeypatch, tmp_path)
+    monkeypatch.setenv("CLAIM_NOTIFY_TO", "eden@idlah.sg,fujia@idlah.sg")
+    sent = []
+    set_mail_sender(lambda message: sent.append(message))
+    _sign_in_designer(client)
+    set_mail_sender(lambda message: sent.append(message))
+    token = issue_claim_token("ABCD2345", SECRET)
+    assert _submit_flow(client, token).status_code == 303
+    admin_mail = next(message for message in sent if "Prize claim submitted" in message["Subject"])
+    assert not admin_mail["Subject"].startswith("[TEST]")
+    recipients = [part.strip() for part in admin_mail["To"].split(",")]
+    assert recipients == ["eden@idlah.sg", "fujia@idlah.sg"]
+
+    from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
+
+    ensure_test_admin()
+    client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    listing = client.get("/admin/claims")
+    assert "claim-test-badge" not in listing.text

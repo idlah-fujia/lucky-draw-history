@@ -69,6 +69,7 @@ The header is created if the tab is missing. Displayed status prefers an admin r
 ## Manual test checklist
 
 - Designer `/login` still asks for email and phone, then a 6-digit code at `/login/code`, and `/id` shows that designer’s wins from every source, with **Click here to claim** on each unclaimed win.
+- Test-event and `8000xxxx` spin wins stay blocked from prize claims, except the allowlisted trial entries `TEST-designer-view-1` / `TESTDV01` and `TEST-designer-view-2` / `TESTDV02`. Those test claims notify only `fujia@idlah.sg` with a `[TEST]` subject, and admins see a TEST badge on the claim.
 - Admin `/login/admin` accepts email and password. A wrong password shows a generic error. Five failures lock the account for 15 minutes.
 - Old `/id/login` and `/id/login/code` redirect to the new designer paths. `/admin/login/code` redirects to `/login/admin`.
 - Owner with no password uses Forgot password, sets a password from the email link, and signs in.

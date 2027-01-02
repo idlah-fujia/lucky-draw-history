@@ -13,6 +13,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.claim_mail import notify_admins, notify_designer
+from app.claim_token import (
+    claim_base_url,
+    claim_secret,
+    claims_available,
+    is_win_id,
+    normalize_claim_key,
+    normalize_spin_code,
+)
 from app.claim_sheet import (
     ClaimSheetError,
     claim_by_code,
@@ -26,14 +34,6 @@ from app.claim_sheet import (
 )
 from app.claim_storage import proof_store
 from app.claim_terms import load_terms
-from app.claim_token import (
-    claim_base_url,
-    claim_secret,
-    claims_available,
-    is_win_id,
-    normalize_claim_key,
-    normalize_spin_code,
-)
 from app.claim_upload import UploadError, validate_uploads
 from app.refresh import canon_firm, clean_str
 from app.spin import is_fake_test_number, is_test_event, spin_event_label, _completed_spin
@@ -55,6 +55,11 @@ STATUS_LABELS = {
     STATUS_DELIVERED: "Delivered",
     STATUS_REOPENED: "Reopened",
 }
+
+# Temporary production trial: only these Entries rows may bypass the test-event
+# and 8000xxxx claim block. Match by entry id or spin code.
+CLAIM_TEST_ALLOWED_ENTRY_IDS = frozenset({"TEST-designer-view-1", "TEST-designer-view-2"})
+CLAIM_TEST_ALLOWED_SPIN_CODES = frozenset({"TESTDV01", "TESTDV02"})
 
 
 class ClaimError(Exception):
@@ -136,6 +141,36 @@ def new_draft(spin_code: str) -> dict[str, Any]:
     }
 
 
+def _allowlisted_entry_id(value: str) -> bool:
+    wanted = clean_str(value).casefold()
+    return bool(wanted) and wanted in {item.casefold() for item in CLAIM_TEST_ALLOWED_ENTRY_IDS}
+
+
+def is_allowlisted_test_entry(entry: dict[str, str] | None) -> bool:
+    if not entry:
+        return False
+    code = normalize_spin_code(entry.get("code", ""))
+    return _allowlisted_entry_id(entry.get("id", "")) or code in CLAIM_TEST_ALLOWED_SPIN_CODES
+
+
+def is_allowlisted_test_claim_key(value: str) -> bool:
+    raw = "".join((value or "").split())
+    key = normalize_claim_key(value)
+    if not raw and not key:
+        return False
+    if key in CLAIM_TEST_ALLOWED_SPIN_CODES or _allowlisted_entry_id(raw):
+        return True
+    if raw.casefold().startswith("spin:"):
+        return _allowlisted_entry_id(raw.split(":", 1)[1])
+    return False
+
+
+def claim_is_test(claim: dict[str, str] | None) -> bool:
+    if not claim:
+        return False
+    return is_allowlisted_test_claim_key(claim.get("spin_code", ""))
+
+
 def public_win(entry: dict[str, str]) -> dict[str, str]:
     meta = event_meta_for(entry)
     event, _code = spin_event_label(entry, meta)
@@ -158,7 +193,8 @@ def entry_is_claimable(entry: dict[str, str] | None) -> bool:
         meta = event_meta_for(entry)
     except Exception:
         meta = {}
-    if is_test_event(
+    allowlisted = is_allowlisted_test_entry(entry)
+    if not allowlisted and is_test_event(
         entry.get("event_name"),
         entry.get("event_slug"),
         entry.get("event_edition"),
@@ -167,7 +203,9 @@ def entry_is_claimable(entry: dict[str, str] | None) -> bool:
         meta.get("slug"),
     ):
         return False
-    if is_fake_test_number(entry.get("homeowner_phone")) or is_fake_test_number(entry.get("designer_phone")):
+    if not allowlisted and (
+        is_fake_test_number(entry.get("homeowner_phone")) or is_fake_test_number(entry.get("designer_phone"))
+    ):
         return False
     return _completed_spin(entry)
 
@@ -216,6 +254,8 @@ def _history_claimable(row: dict[str, str] | None) -> bool:
     from app.phones import phone_tokens
     from app.spin import is_fake_test_number
 
+    if is_allowlisted_test_claim_key(row.get("win_id", "")):
+        return True
     if any(is_fake_test_number(phone) for phone in phone_tokens(row.get("id_number", ""))):
         return False
     if any(is_fake_test_number(phone) for phone in phone_tokens(row.get("homeowner_number", ""))):
@@ -309,6 +349,7 @@ def status_view(claim: dict[str, str]) -> dict[str, str]:
         "submitted_display": format_display(current.get("submitted_at", "")),
         "in_progress_display": format_display(current.get("in_progress_at", "")),
         "delivered_display": format_display(current.get("delivered_at", "")),
+        "is_test": "yes" if claim_is_test(current) else "",
     }
 
 
@@ -399,6 +440,7 @@ def submit_claim(
         id_company=record["id_company"],
         homeowner_name=record["homeowner_name"],
         admin_url=admin_url,
+        test=claim_is_test(record) or is_allowlisted_test_entry(entry),
     )
     notify_designer(
         to=win.get("designer_email", ""),
