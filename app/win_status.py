@@ -48,6 +48,15 @@ WIN_STATUSES = (
 )
 
 STATUS_LABELS = {
+    STATUS_UNCLAIMED: "Click here to claim",
+    STATUS_CLAIMED: "Claimed",
+    STATUS_SUBMITTED_WIN: "Submitted",
+    STATUS_IN_PROGRESS_WIN: "In progress",
+    STATUS_VOID: "Void",
+}
+
+# Admin dropdown keeps Unclaimed: that control sets a status, it does not start a claim.
+STATUS_CHOICE_LABELS = {
     STATUS_UNCLAIMED: "Unclaimed",
     STATUS_CLAIMED: "Claimed",
     STATUS_SUBMITTED_WIN: "Submitted",

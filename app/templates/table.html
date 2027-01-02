@@ -11,7 +11,7 @@
     </thead>
     <tbody>
       {% for row in rows %}
-      <tr class="row-card lift-card">
+      <tr class="row-card lift-card status-row status-row-{{ row.status or 'unclaimed' }}">
         {% for key, label in fields %}
         <td data-label="{{ label }}">
           {% if key == "status" %}

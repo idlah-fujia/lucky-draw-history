@@ -10,10 +10,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.activity import log_activity
 from app.claim_mail import send_email
-from app.claim_sheet import claims_by_code, find_designer, list_entries
-from app.claim_token import claims_available, issue_claim_token
-from app.claims import entry_is_claimable, public_win
-from app.win_status import attach_status
+from app.claim_sheet import claims_by_code, find_designer, find_entry_by_id, list_entries
+from app.claim_token import claims_available, issue_claim_token, normalize_claim_key, normalize_spin_code
+from app.claims import public_win, resolve_claim_key
+from app.phones import phone_tokens
+from app.store import store
+from app.win_status import STATUS_UNCLAIMED, STATUS_VOID, attach_status
 from app.identity import mask_phone, normalize_designer_phone, normalize_email
 from app.id_session import ID_COOKIE, ID_MAX_AGE, issue_id_session, read_id_session
 from app.otp import CODE_SENT, OTP_COOKIE, check_otp, issue_otp
@@ -190,10 +192,38 @@ def id_logout(request: Request, csrf_token: str = Form("")):
 
 
 def designer_owns(entry: dict[str, str], designer: dict[str, str]) -> bool:
-    return (
-        normalize_email(entry.get("designer_email", "")) == designer.get("email")
-        and normalize_designer_phone(entry.get("designer_phone", "")) == designer.get("phone")
-    )
+    phone = designer.get("phone") or ""
+    if not phone:
+        return False
+    if phone in phone_tokens(entry.get("designer_phone", "") or entry.get("id_number", "")):
+        return True
+    return normalize_designer_phone(entry.get("designer_phone") or entry.get("id_number") or "") == phone
+
+
+def designer_owns_row(row: dict[str, str], designer: dict[str, str]) -> bool:
+    phone = designer.get("phone") or ""
+    return bool(phone) and phone in phone_tokens(row.get("id_number", ""))
+
+
+def _claim_url_for_row(row: dict[str, str], status: str) -> str:
+    if status in {STATUS_VOID} or status != STATUS_UNCLAIMED:
+        return ""
+    if not claims_available():
+        return ""
+    win_id = row.get("win_id", "")
+    payload = win_id
+    if win_id.startswith("spin:"):
+        try:
+            entry = find_entry_by_id(win_id.split(":", 1)[1])
+        except Exception:
+            entry = None
+        code = normalize_spin_code((entry or {}).get("code", ""))
+        if code:
+            payload = code
+    try:
+        return "/claim/" + issue_claim_token(payload)
+    except ValueError:
+        return ""
 
 
 @router.get("/id", response_class=HTMLResponse)
@@ -201,7 +231,10 @@ def id_dashboard(request: Request):
     designer = current_designer(request)
     if not designer:
         return RedirectResponse("/id/login?next=/id", status_code=303)
-    rows = []
+    snapshot, _updated, _err, _loaded = store.snapshot()
+    owned = [row for row in snapshot if designer_owns_row(row, designer)]
+    # Keep spin-only wins visible even if the history snapshot has not picked them up yet.
+    seen = {row.get("win_id", "") for row in owned}
     try:
         entries = list_entries()
     except Exception:
@@ -210,33 +243,57 @@ def id_dashboard(request: Request):
         claims = claims_by_code()
     except Exception:
         claims = {}
+    extra: list[dict[str, str]] = []
     for entry in entries:
         if not designer_owns(entry, designer):
             continue
-        code = "".join((entry.get("code") or "").split()).upper()
-        claim = claims.get(code)
-        if not entry_is_claimable(entry) and not claim:
+        win_id = f"spin:{entry.get('id') or ''}"
+        if win_id in seen:
             continue
         win = public_win(entry)
-        claim_url = ""
-        if (not claim or claim.get("status") == "reopened") and entry_is_claimable(entry) and claims_available():
-            claim_url = "/claim/" + issue_claim_token(entry.get("code", ""))
-        rows.append(
+        extra.append(
             {
                 "event": win.get("event", ""),
-                "homeowner_name": win.get("homeowner_name", ""),
-                "homeowner_phone": mask_phone(entry.get("homeowner_phone", "")),
-                "prize": win.get("prize_label", ""),
-                "spin_date": entry.get("spun_at", "")[:10] or entry.get("event_date", ""),
-                "win_id": f"spin:{entry.get('id') or ''}",
+                "id_firm": win.get("id_company", ""),
+                "designer_name": win.get("designer_name", ""),
+                "id_number": entry.get("designer_phone", ""),
                 "homeowner": win.get("homeowner_name", ""),
                 "homeowner_number": entry.get("homeowner_phone", ""),
-                "id_firm": win.get("id_company", ""),
                 "item_won": win.get("prize_label", ""),
-                "claim_url": claim_url,
+                "prize_value": "",
+                "win_id": win_id,
             }
         )
-    rows = attach_status(rows)
+    rows = []
+    for row in attach_status([*owned, *extra]):
+        status = row.get("status") or STATUS_UNCLAIMED
+        claim_key = resolve_claim_key(row.get("win_id", ""))
+        claim = claims.get(normalize_claim_key(claim_key)) or claims.get(normalize_claim_key(row.get("win_id", "")))
+        claim_url = _claim_url_for_row(row, status)
+        if not claim_url and status != STATUS_VOID and claims_available():
+            try:
+                claim_url = "/claim/" + issue_claim_token(claim_key or row.get("win_id", ""))
+            except ValueError:
+                claim_url = ""
+        spin_date = ""
+        if (row.get("win_id") or "").startswith("spin:"):
+            try:
+                entry = find_entry_by_id(row.get("win_id", "").split(":", 1)[1])
+            except Exception:
+                entry = None
+            if entry:
+                spin_date = (entry.get("spun_at") or "")[:10] or entry.get("event_date", "")
+        rows.append(
+            {
+                **row,
+                "homeowner_name": row.get("homeowner") or row.get("homeowner_name") or "",
+                "homeowner_phone": mask_phone(row.get("homeowner_number", "")),
+                "prize": row.get("item_won") or row.get("prize") or "",
+                "spin_date": spin_date,
+                "claim_url": claim_url,
+                "can_claim": bool(claim_url) and status == STATUS_UNCLAIMED,
+            }
+        )
     return _page(
         request,
         "id_dashboard.html",

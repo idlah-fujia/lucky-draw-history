@@ -12,6 +12,7 @@ designer_constants.json
 
 data/claim-uploads/
 data/claim-dev-fixture.json
+.otp-dev-code
 
 # Cookie jars and local session dumps. Never commit these.
 cj

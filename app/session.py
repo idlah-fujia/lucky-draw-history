@@ -94,8 +94,6 @@ def issue_admin_token() -> str:
 
 
 def session_role(token: str | None) -> str | None:
-    if not configured_password():
-        return None
     raw = _unsign(token or "")
     if raw is None:
         return None
@@ -104,7 +102,8 @@ def session_role(token: str | None) -> str | None:
     except ValueError:
         return None
     if role == "admin":
-        expected = _password_fingerprint("admin")
+        # Shared ADMIN_PASSWORD sessions are no longer accepted.
+        return None
     elif role == "viewer":
         if not configured_viewer_password():
             return None

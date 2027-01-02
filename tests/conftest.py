@@ -3,9 +3,11 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-os.environ["ADMIN_PASSWORD"] = "test-admin-password"
-os.environ["ADMIN_PASSWORD_LOGIN"] = "1"
+os.environ["ADMIN_OWNER_EMAILS"] = "owner@example.test"
 os.environ["SESSION_SECRET"] = "test-session-secret-value"
+os.environ.pop("ADMIN_PASSWORD", None)
+os.environ.pop("ADMIN_PASSWORD_LOGIN", None)
+os.environ.pop("APP_PASSWORD", None)
 os.environ["SKIP_STARTUP_REFRESH"] = "1"
 os.environ.pop("SUPABASE_URL", None)
 os.environ.pop("SUPABASE_SERVICE_ROLE_KEY", None)
@@ -40,7 +42,8 @@ from app.main import app
 from app.activity import reset_activity_queue
 from app.admin_store import reset_admin_cache
 from app.claim_mail import reset_mailer
-from app.claim_sheet import reset_claim_backend, reset_claim_cache
+from app.admin_store import seed_owners, set_password
+from app.claim_sheet import MemoryClaimBackend, reset_claim_backend, reset_claim_cache, set_claim_backend
 from app.claim_storage import reset_proof_store
 from app.sheets import reset_token_cache
 from app.ratelimit import (
@@ -55,6 +58,20 @@ from app.ratelimit import (
 from app.status_import import reset_import_previews
 from app.store import store
 from app.win_status import reset_status_state
+
+OWNER_EMAIL = "owner@example.test"
+OWNER_PASSWORD = "test-admin-password"
+
+
+def ensure_test_admin() -> None:
+    from app.claim_sheet import claims_configured
+
+    if not claims_configured():
+        set_claim_backend(MemoryClaimBackend())
+    reset_admin_cache()
+    seed_owners()
+    set_password(OWNER_EMAIL, OWNER_PASSWORD)
+
 
 ROWS = [
     {
@@ -141,6 +158,7 @@ def client():
     reset_token_cache()
     reset_status_state()
     reset_import_previews()
+    ensure_test_admin()
     with TestClient(app) as test_client:
         yield attach_csrf(test_client)
     _wait_for_refresh()

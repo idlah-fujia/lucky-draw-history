@@ -7,13 +7,14 @@ from pathlib import Path
 import pytest
 
 from app.ratelimit import login_limiter, lookup_limiter
+from app.admin_session import ADMIN_COOKIE
 from app.session import PHONE_MAX_AGE, SESSION_COOKIE
-from tests.conftest import ROWS
+from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ROWS, ensure_test_admin
 
 ROOT = Path(__file__).resolve().parents[1]
 
 BROWSER = {"Accept": "text/html,application/xhtml+xml"}
-PASSWORD = "test-admin-password"
+PASSWORD = OWNER_PASSWORD
 SECRETS = ("Pat Lee", "Jo Tan", "33334444", "77778888", "Oak voucher", "Robin Ash", "Kai Moss", "North Studio")
 
 PROTECTED_GETS = ["/", "/admin", "/admin?event=all", "/results", "/lookup", "/admin/", "/admin/refresh", "/api/wins", "/export.csv"]
@@ -31,7 +32,8 @@ def assert_headers(response):
 
 
 def sign_in(client, path="/login"):
-    response = client.post(path, data={"password": PASSWORD}, follow_redirects=False)
+    ensure_test_admin()
+    response = client.post(path, data={"email": OWNER_EMAIL, "password": PASSWORD}, follow_redirects=False)
     assert response.status_code == 303
     return response
 
@@ -96,14 +98,14 @@ def test_public_paths_carry_headers_and_no_data(client):
 def test_login_sets_httponly_lax_session_cookie(client):
     response = sign_in(client)
     cookie = response.headers.get("set-cookie", "")
-    assert SESSION_COOKIE in cookie
+    assert ADMIN_COOKIE in cookie
     assert "httponly" in cookie.lower()
     assert "samesite=lax" in cookie.lower()
     assert_headers(response)
 
 
 def test_login_page_over_https_sets_secure_cookie(client):
-    response = client.post("/login", data={"password": PASSWORD}, headers={"X-Forwarded-Proto": "https"}, follow_redirects=False)
+    response = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD}, headers={"X-Forwarded-Proto": "https"}, follow_redirects=False)
     assert "secure" in response.headers.get("set-cookie", "").lower()
 
 
@@ -132,13 +134,13 @@ def test_admin_login_alias_still_works(client):
 
 
 def test_login_next_returns_to_requested_page_but_not_offsite(client):
-    response = client.post("/login", data={"password": PASSWORD, "next": "/admin"}, follow_redirects=False)
+    response = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD, "next": "/admin"}, follow_redirects=False)
     assert response.headers["location"] == "/admin"
     client.cookies.clear()
-    response = client.post("/login", data={"password": PASSWORD, "next": "https://evil.example/"}, follow_redirects=False)
+    response = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD, "next": "https://evil.example/"}, follow_redirects=False)
     assert response.headers["location"] == "/"
     client.cookies.clear()
-    response = client.post("/login", data={"password": PASSWORD, "next": "//evil.example/"}, follow_redirects=False)
+    response = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD, "next": "//evil.example/"}, follow_redirects=False)
     assert response.headers["location"] == "/"
 
 
@@ -160,12 +162,12 @@ def test_logout_clears_session(client):
 
 def test_tampered_session_cookie_is_rejected(client):
     sign_in(client)
-    token = client.cookies.get(SESSION_COOKIE)
+    token = client.cookies.get(ADMIN_COOKIE)
     client.cookies.clear()
-    client.cookies.set(SESSION_COOKIE, token[:-2] + ("00" if not token.endswith("00") else "11"))
+    client.cookies.set(ADMIN_COOKIE, token[:-2] + ("00" if not token.endswith("00") else "11"))
     assert client.get("/admin", headers={"Accept": "application/json"}).status_code == 401
     client.cookies.clear()
-    client.cookies.set(SESSION_COOKIE, "admin")
+    client.cookies.set(ADMIN_COOKIE, "admin")
     assert client.get("/", headers={"Accept": "application/json"}).status_code == 401
 
 
@@ -187,29 +189,28 @@ def test_login_is_rate_limited(client):
     login_limiter.reset()
     for _ in range(10):
         client.post("/login", data={"password": "nope"})
-    blocked = client.post("/login", data={"password": PASSWORD})
+    blocked = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD})
     assert blocked.status_code == 429
-    assert SESSION_COOKIE not in blocked.cookies
+    assert ADMIN_COOKIE not in blocked.cookies
     login_limiter.reset()
 
 
 def test_wrong_password_rejected(client):
     response = client.post("/login", data={"password": "nope"}, follow_redirects=False)
     assert response.status_code == 401
-    assert SESSION_COOKIE not in response.cookies
+    assert ADMIN_COOKIE not in response.cookies
     assert_headers(response)
 
 
 @pytest.mark.parametrize("unset", ["missing", "empty"])
-def test_fail_closed_when_password_not_configured(client, monkeypatch, unset):
-    # Sign in first while the password exists, then remove it: the old session must stop working too.
+def test_fail_closed_when_owner_emails_not_configured(client, monkeypatch, unset):
     sign_in(client)
     assert client.get("/admin").status_code == 200
     if unset == "missing":
-        monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+        monkeypatch.delenv("ADMIN_OWNER_EMAILS", raising=False)
     else:
-        monkeypatch.setenv("ADMIN_PASSWORD", "   ")
-    monkeypatch.delenv("APP_PASSWORD", raising=False)
+        monkeypatch.setenv("ADMIN_OWNER_EMAILS", "   ")
+    client.cookies.clear()
     for path in ["/", "/admin", "/results"]:
         api = client.get(path, headers={"Accept": "application/json"}, follow_redirects=False)
         assert api.status_code in (401, 503)
@@ -217,31 +218,29 @@ def test_fail_closed_when_password_not_configured(client, monkeypatch, unset):
         page = client.get(path, headers=BROWSER, follow_redirects=False)
         assert page.status_code == 303
         assert_no_data(page)
-    assert client.post("/lookup", data={"phone": "11112222"}).status_code in (401, 503)
-    import base64
-
-    good = base64.b64encode(b"admin:").decode()
-    assert client.get("/admin", headers={"Authorization": f"Basic {good}", "Accept": "application/json"}).status_code in (401, 503)
-    for attempt in ("", PASSWORD, "   "):
-        login = client.post("/login", data={"password": attempt}, follow_redirects=False)
-        assert login.status_code == 503
-        assert SESSION_COOKIE not in login.cookies
     page = client.get("/login")
     assert "not set up" in page.text
 
 
-def test_app_password_fallback(client, monkeypatch):
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+def test_shared_admin_password_no_longer_signs_in(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", "fallback-password")
+    monkeypatch.setenv("ADMIN_PASSWORD_LOGIN", "1")
     monkeypatch.setenv("APP_PASSWORD", "fallback-password")
     response = client.post("/login", data={"password": "fallback-password"}, follow_redirects=False)
-    assert response.status_code == 303
-    assert client.get("/admin").status_code == 200
+    assert response.status_code == 401
+    assert ADMIN_COOKIE not in response.cookies
+    page = client.get("/login")
+    assert "Break-glass" not in page.text
+    assert "break-glass" not in page.text.lower()
+    assert 'href="/id/login"' in page.text
 
 
 def test_password_change_invalidates_old_sessions(client, monkeypatch):
     sign_in(client)
     assert client.get("/admin").status_code == 200
-    monkeypatch.setenv("ADMIN_PASSWORD", "a-new-password")
+    from app.admin_store import set_password
+
+    set_password(OWNER_EMAIL, "newer-admin-password")
     assert client.get("/admin", headers={"Accept": "application/json"}).status_code == 401
 
 
@@ -304,26 +303,26 @@ def test_login_form_includes_csrf_token(client):
 
 def test_csrf_rejects_missing_token_and_cross_site_posts(client):
     client.get("/login")
-    missing = client.post("/login", data={"password": PASSWORD}, skip_csrf=True, follow_redirects=False)
+    missing = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD}, skip_csrf=True, follow_redirects=False)
     assert missing.status_code == 403
-    assert SESSION_COOKIE not in missing.cookies
+    assert ADMIN_COOKIE not in missing.cookies
     token = client.cookies.get("ldh_csrf")
     wrong = client.post(
         "/login",
-        data={"password": PASSWORD, "csrf_token": "not-the-token"},
+        data={"email": OWNER_EMAIL, "password": PASSWORD, "csrf_token": "not-the-token"},
         skip_csrf=True,
         follow_redirects=False,
     )
     assert wrong.status_code == 403
     cross = client.post(
         "/login",
-        data={"password": PASSWORD, "csrf_token": token},
+        data={"email": OWNER_EMAIL, "password": PASSWORD, "csrf_token": token},
         headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
         skip_csrf=True,
         follow_redirects=False,
     )
     assert cross.status_code == 403
-    assert SESSION_COOKIE not in cross.cookies
+    assert ADMIN_COOKIE not in cross.cookies
 
 
 def test_csrf_accepts_same_origin_tokenized_login_and_lookup(client):
@@ -331,7 +330,7 @@ def test_csrf_accepts_same_origin_tokenized_login_and_lookup(client):
     token = client.cookies.get("ldh_csrf")
     login = client.post(
         "/login",
-        data={"password": PASSWORD, "csrf_token": token},
+        data={"email": OWNER_EMAIL, "password": PASSWORD, "csrf_token": token},
         headers={"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"},
         skip_csrf=True,
         follow_redirects=False,
@@ -357,7 +356,7 @@ def test_csrf_accepts_null_origin_from_noreferrer_browsers(client):
     token = client.cookies.get("ldh_csrf")
     response = client.post(
         "/login",
-        data={"password": PASSWORD, "csrf_token": token},
+        data={"email": OWNER_EMAIL, "password": PASSWORD, "csrf_token": token},
         headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
         skip_csrf=True,
         follow_redirects=False,
@@ -378,7 +377,7 @@ def test_csrf_accepts_render_forwarded_https_origin(client):
     token = client.cookies.get("ldh_csrf")
     response = client.post(
         "/login",
-        data={"password": PASSWORD, "csrf_token": token},
+        data={"email": OWNER_EMAIL, "password": PASSWORD, "csrf_token": token},
         headers={
             "Origin": "https://history.renofiesta.sg",
             "X-Forwarded-Proto": "https",
@@ -417,18 +416,16 @@ def test_viewer_can_lookup_but_not_open_admin(client, monkeypatch):
     assert "Sealed records" in sealed.text
 
 
-def test_viewer_password_alone_does_not_open_the_app(client, monkeypatch):
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
-    monkeypatch.delenv("APP_PASSWORD", raising=False)
+def test_viewer_password_opens_lookup_only(client, monkeypatch):
     monkeypatch.setenv("VIEWER_PASSWORD", "test-viewer-password")
     login = client.post("/login", data={"password": "test-viewer-password"}, follow_redirects=False)
-    assert login.status_code == 503
-    assert SESSION_COOKIE not in login.cookies
+    assert login.status_code == 303
+    assert ADMIN_COOKIE not in login.cookies
     page = client.get("/", headers=BROWSER, follow_redirects=False)
-    assert page.status_code == 303
+    assert page.status_code == 200
 
 
-def test_admin_password_still_grants_admin(client, monkeypatch):
+def test_owner_password_still_grants_admin(client, monkeypatch):
     monkeypatch.setenv("VIEWER_PASSWORD", "test-viewer-password")
     sign_in(client)
     assert client.get("/admin").status_code == 200

@@ -8,10 +8,6 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log
     healthCheckPath: /healthz
     envVars:
-      - key: ADMIN_PASSWORD
-        sync: false
-      - key: ADMIN_PASSWORD_LOGIN
-        sync: false
       - key: ADMIN_OWNER_EMAILS
         sync: false
       - key: VIEWER_PASSWORD

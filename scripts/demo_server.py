@@ -6,9 +6,8 @@ import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-os.environ.setdefault("ADMIN_PASSWORD", "demo-admin-password")
-os.environ.setdefault("ADMIN_PASSWORD_LOGIN", "1")
 os.environ.setdefault("ADMIN_OWNER_EMAILS", "owner@example.test")
+os.environ.setdefault("DEMO_ADMIN_PASSWORD", "demo-admin-password")
 os.environ.setdefault("SESSION_SECRET", "demo-session-secret-value")
 os.environ.setdefault("SKIP_STARTUP_REFRESH", "1")
 os.environ.setdefault("CLAIM_LINK_SECRET", "claim-link-secret-for-demo")
@@ -16,6 +15,7 @@ os.environ.setdefault("CLAIM_BASE_URL", "http://127.0.0.1:43123")
 os.environ.setdefault("CLAIM_UPLOAD_DIR", "/tmp/lucky-draw-demo-proofs")
 
 from app.activity import log_activity
+from app.admin_store import seed_owners, set_password
 from app.claim_sheet import CLAIM_COLUMNS, MemoryClaimBackend, set_claim_backend
 from app.claim_token import issue_claim_token
 from app.main import app
@@ -68,6 +68,28 @@ ROWS = [
         "prize_value": "$100",
         "win_id": "spin:e2",
     },
+    {
+        "event": "RF3 (3 Mar 2026)",
+        "id_firm": "North Studio",
+        "designer_name": "Robin Ash",
+        "id_number": ID_A,
+        "homeowner": "Mei Koh",
+        "homeowner_number": "31230005",
+        "item_won": "Dining voucher",
+        "prize_value": "",
+        "win_id": "rc:RF3:44[0]",
+    },
+    {
+        "event": "Hall Night",
+        "id_firm": "North Studio",
+        "designer_name": "Robin Ash",
+        "id_number": ID_A,
+        "homeowner": "Chris Loh",
+        "homeowner_number": "31230006",
+        "item_won": "Tool kit",
+        "prize_value": "",
+        "win_id": "spin:e3",
+    },
 ]
 
 
@@ -78,6 +100,7 @@ def seed() -> str:
             ENTRY_HEADER,
             _entry(),
             _entry(id="e2", code="EFGH6789", homeowner_name="Alex Ng", homeowner_phone="31230003", prize_label="IKEA100"),
+            _entry(id="e3", code="IJKL2345", homeowner_name="Chris Loh", homeowner_phone="31230006", prize_label="Tool kit"),
         ],
         events=_events(),
         claims=[
@@ -107,7 +130,10 @@ def seed() -> str:
         ],
     )
     set_claim_backend(backend)
+    seed_owners()
+    set_password("owner@example.test", os.environ.get("DEMO_ADMIN_PASSWORD", "demo-admin-password"))
     upsert_status(win_id="pre:p1", status="claimed", source="admin", updated_by="owner@example.test")
+    upsert_status(win_id="spin:e1", status="submitted", source="admin", updated_by="owner@example.test")
     upsert_status(win_id="pre:p2", status="void", source="admin", updated_by="owner@example.test")
     upsert_status(win_id="spin:e2", status="in_progress", source="admin", updated_by="owner@example.test")
     log_activity(actor_type="admin", actor_email="owner@example.test", action="admin_login", result="ok", detail="demo")

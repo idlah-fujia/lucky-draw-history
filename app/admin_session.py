@@ -1,4 +1,4 @@
-"""Signed admin session cookie for email sign-in and break-glass owner login."""
+"""Signed admin session cookie for email-and-password sign-in."""
 
 from __future__ import annotations
 

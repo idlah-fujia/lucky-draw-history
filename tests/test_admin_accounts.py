@@ -25,7 +25,7 @@ def _sheet():
 
 def _ready(monkeypatch):
     monkeypatch.setenv("ADMIN_OWNER_EMAILS", OWNER)
-    monkeypatch.setenv("ADMIN_PASSWORD_LOGIN", "0")
+    monkeypatch.delenv("ADMIN_PASSWORD_LOGIN", raising=False)
     monkeypatch.setenv("CLAIM_BASE_URL", "https://history.renofiesta.sg")
     _sheet()
     set_mail_sender(lambda _message: None)
@@ -94,7 +94,7 @@ def test_set_password_link_is_single_use_and_expires(client, monkeypatch):
     expired_token = _token_from_mail()
     monkeypatch.setattr("app.reset_token.time.time", lambda: 2_000_000_000)
     expired = client.get(f"/login/set-password?token={expired_token}")
-    assert "not valid" in expired.text
+    assert "expired" in expired.text
     assert RESET_TTL == 24 * 60 * 60
 
 

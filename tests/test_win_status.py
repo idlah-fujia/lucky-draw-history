@@ -25,7 +25,7 @@ from app.win_status import (
     resolve_status,
     upsert_status,
 )
-from tests.conftest import ROWS
+from tests.conftest import OWNER_EMAIL, ROWS, ensure_test_admin
 from tests.test_spin import ENTRY_HEADER, HO_A, ID_A, _entry, _events
 
 SGT = ZoneInfo("Asia/Singapore")
@@ -40,7 +40,8 @@ FORM_HEADER = (
 
 
 def sign_in(client):
-    response = client.post("/login", data={"password": PASSWORD}, follow_redirects=False)
+    ensure_test_admin()
+    response = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD}, follow_redirects=False)
     assert response.status_code == 303
     return response
 
@@ -403,7 +404,7 @@ def test_admin_only_edit_and_import(client):
     blocked = client.post("/admin/status", data={"win_id": "pre:p1", "status": "claimed"}, follow_redirects=False)
     assert blocked.status_code in {303, 401, 403}
 
-    client.post("/login", data={"password": PASSWORD}, follow_redirects=False)
+    sign_in(client)
     page = client.get("/admin")
     assert page.status_code == 200
     assert "status-select" in page.text
@@ -481,7 +482,7 @@ def test_badges_on_staff_results_and_designer_dashboard(client, monkeypatch):
     assert "status-badge" in results.text
     assert "status-pill" in results.text
     assert "status-select" not in results.text
-    assert "Unclaimed" in results.text
+    assert "Click here to claim" in results.text
 
     from app.claim_mail import set_mail_sender
 
@@ -497,7 +498,7 @@ def test_badges_on_staff_results_and_designer_dashboard(client, monkeypatch):
     assert "status-badge" in dash.text
     assert "status-pill" in dash.text
     assert "status-select" not in dash.text
-    assert "Unclaimed" in dash.text
+    assert "Click here to claim" in dash.text
     assert "Not claimed" not in dash.text
     posted = client.post("/admin/status", data={"win_id": "spin:e1", "status": "claimed"}, follow_redirects=False)
     assert posted.status_code in {303, 401, 403}

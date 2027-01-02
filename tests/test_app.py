@@ -1,10 +1,11 @@
 import pytest
 
-from tests.conftest import ROWS
+from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ROWS, ensure_test_admin
 
 
 def sign_in(client):
-    response = client.post("/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    ensure_test_admin()
+    response = client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     assert response.status_code == 303
     return response
 
@@ -32,14 +33,14 @@ def test_admin_requires_login(client):
 
 
 def test_admin_rejects_bad_password(client):
-    response = client.post("/admin/login", data={"password": "nope"}, follow_redirects=False)
+    response = client.post("/admin/login", data={"email": "owner@example.test", "password": "nope"}, follow_redirects=False)
     assert response.status_code == 401
-    assert "That password is not correct." in response.text
+    assert "That email or password is not correct." in response.text
     assert "Pat Lee" not in response.text
 
 
 def test_admin_full_list_search_and_event_filter(client):
-    response = client.post("/admin/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    response = client.post("/admin/login", data={"email": "owner@example.test", "password": "test-admin-password"}, follow_redirects=False)
     assert response.status_code == 303
     response = client.get("/admin")
     assert response.status_code == 200
@@ -152,7 +153,7 @@ def test_refresh_keeps_last_good_rows(client, monkeypatch):
         raise RuntimeError("supabase down")
 
     monkeypatch.setattr("app.store.load_all", boom)
-    client.post("/admin/login", data={"password": "test-admin-password"})
+    client.post("/admin/login", data={"email": "owner@example.test", "password": "test-admin-password"})
     response = client.post("/admin/refresh", follow_redirects=False)
     assert response.status_code == 303
     from app.store import store

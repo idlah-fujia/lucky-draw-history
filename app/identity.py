@@ -23,16 +23,6 @@ def owner_emails() -> list[str]:
     return [normalize_email(part) for part in raw.split(",") if normalize_email(part)]
 
 
-def break_glass_enabled() -> bool:
-    """Shared ADMIN_PASSWORD login. Off unless ADMIN_PASSWORD_LOGIN is explicitly on."""
-    flag = os.environ.get("ADMIN_PASSWORD_LOGIN", "0").strip().lower()
-    if flag not in {"1", "true", "yes", "on"}:
-        return False
-    from app.session import configured_password
-
-    return bool(configured_password())
-
-
 def mask_phone(value: str) -> str:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) >= 10 and digits.startswith("65"):
