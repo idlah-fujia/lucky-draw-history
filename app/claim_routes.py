@@ -74,7 +74,7 @@ def _token_code(token: str) -> str | None:
 def _claim_access(request: Request, token: str):
     designer = current_designer(request)
     if not designer:
-        return None, RedirectResponse("/id/login?next=/claim/" + token, status_code=303)
+        return None, RedirectResponse("/login?next=/claim/" + token, status_code=303)
     payload = _token_code(token)
     if not payload:
         if not claims_available():

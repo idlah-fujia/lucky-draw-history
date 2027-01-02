@@ -5,7 +5,7 @@ from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ROWS, ensure_test_admin
 
 def sign_in(client):
     ensure_test_admin()
-    response = client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    response = client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     assert response.status_code == 303
     return response
 
@@ -25,7 +25,7 @@ def test_healthz(client):
 def test_admin_requires_login(client):
     response = client.get("/admin", headers=BROWSER, follow_redirects=False)
     assert response.status_code == 303
-    assert response.headers["location"].startswith("/login")
+    assert response.headers["location"].startswith("/login/admin")
     page = client.get("/admin", headers=BROWSER, follow_redirects=True)
     assert "Pat Lee" not in page.text
     assert "Oak voucher" not in page.text

@@ -28,8 +28,8 @@ def test_designer_login_is_enumeration_safe(client, monkeypatch):
     monkeypatch.setenv("CLAIM_LINK_SECRET", SECRET)
     _sheet(_entry())
     set_mail_sender(lambda _message: None)
-    matched = client.post("/id/login", data={"email": "robin@example.test", "phone": ID_A})
-    missed = client.post("/id/login", data={"email": "other@example.test", "phone": ID_B})
+    matched = client.post("/login", data={"email": "robin@example.test", "phone": ID_A})
+    missed = client.post("/login", data={"email": "other@example.test", "phone": ID_B})
     assert matched.status_code == 200
     assert missed.status_code == 200
     assert CODE_SENT in matched.text
@@ -45,20 +45,20 @@ def test_designer_code_expires_and_locks(client, monkeypatch):
     monkeypatch.setenv("CLAIM_LINK_SECRET", SECRET)
     _sheet(_entry())
     set_mail_sender(lambda _message: None)
-    client.post("/id/login", data={"email": "robin@example.test", "phone": ID_A})
+    client.post("/login", data={"email": "robin@example.test", "phone": ID_A})
     code = _code_from_mail()
     monkeypatch.setattr("app.otp.time.time", lambda: 2_000_000_000)
-    expired = client.post("/id/login/code", data={"code": code}, follow_redirects=False)
+    expired = client.post("/login/code", data={"code": code}, follow_redirects=False)
     assert expired.status_code == 401
     assert "ldh_id" not in expired.cookies
 
     monkeypatch.undo()
     monkeypatch.setenv("CLAIM_LINK_SECRET", SECRET)
-    client.post("/id/login", data={"email": "robin@example.test", "phone": ID_A})
+    client.post("/login", data={"email": "robin@example.test", "phone": ID_A})
     for _ in range(5):
-        bad = client.post("/id/login/code", data={"code": "000000"}, follow_redirects=False)
+        bad = client.post("/login/code", data={"code": "000000"}, follow_redirects=False)
         assert bad.status_code == 401
-    locked = client.post("/id/login/code", data={"code": _code_from_mail()}, follow_redirects=False)
+    locked = client.post("/login/code", data={"code": _code_from_mail()}, follow_redirects=False)
     assert locked.status_code == 401
     assert "Too many attempts" in locked.text
 
@@ -70,7 +70,7 @@ def test_claim_url_without_session_redirects_to_id_login(client, monkeypatch, tm
     token = issue_claim_token("ABCD2345", SECRET)
     response = client.get(f"/claim/{token}", headers=BROWSER, follow_redirects=False)
     assert response.status_code == 303
-    assert response.headers["location"].startswith("/id/login")
+    assert response.headers["location"].startswith("/login")
     assert "Pat Lee" not in response.text
 
 
@@ -88,8 +88,8 @@ def test_wrong_designer_cannot_open_another_claim(client, monkeypatch, tmp_path)
     )
     _sheet(_entry(), other)
     set_mail_sender(lambda _message: None)
-    client.post("/id/login", data={"email": "kai@example.test", "phone": ID_B})
-    client.post("/id/login/code", data={"code": _code_from_mail()}, follow_redirects=False)
+    client.post("/login", data={"email": "kai@example.test", "phone": ID_B})
+    client.post("/login/code", data={"code": _code_from_mail()}, follow_redirects=False)
     token = issue_claim_token("ABCD2345", SECRET)
     blocked = client.get(f"/claim/{token}", headers=BROWSER, follow_redirects=False)
     assert blocked.status_code == 404
@@ -113,7 +113,7 @@ def test_admin_accounts_are_open_to_any_admin(client, monkeypatch):
     set_password("eden@idlah.sg", "eden-admin-pass")
     set_password("fujia@idlah.sg", "owner-admin-pass")
 
-    client.post("/login", data={"email": "eden@idlah.sg", "password": "eden-admin-pass"}, follow_redirects=False)
+    client.post("/login/admin", data={"email": "eden@idlah.sg", "password": "eden-admin-pass"}, follow_redirects=False)
     assert client.get("/admin").status_code == 200
     page = client.get("/admin/accounts")
     assert page.status_code == 200

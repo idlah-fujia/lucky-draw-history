@@ -13,7 +13,7 @@
 {% set path = request.url.path %}
 {% set designer_area = path == "/id" or path.startswith("/claim/") %}
 {% set signed_in_nav = role in ["admin", "viewer"] or designer_area %}
-<body class="{% if signed_in_nav %}has-app-nav{% endif %}{% if path in ['/login', '/admin/login', '/login/forgot', '/login/set-password', '/id/login', '/id/login/code'] %} is-auth{% endif %}">
+<body class="{% if signed_in_nav %}has-app-nav{% endif %}{% if path in ['/login', '/login/code', '/login/admin', '/admin/login', '/login/forgot', '/login/set-password', '/id/login', '/id/login/code'] %} is-auth{% endif %}">
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header glass">
     <div class="shell header-bar">

@@ -119,25 +119,25 @@ def test_disabled_admin_session_stops_immediately(client, monkeypatch):
     _ready(monkeypatch)
     add_admin(email=ADMIN, name="Eden", created_by=OWNER)
     set_password(ADMIN, ADMIN_PASSWORD)
-    admin_login = client.post("/login", data={"email": ADMIN, "password": ADMIN_PASSWORD}, follow_redirects=False)
+    admin_login = client.post("/login/admin", data={"email": ADMIN, "password": ADMIN_PASSWORD}, follow_redirects=False)
     assert admin_login.status_code == 303
     cookie = admin_login.cookies.get("ldh_admin")
     assert client.get("/admin").status_code == 200
     client.post("/logout", follow_redirects=False)
-    client.post("/login", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
+    client.post("/login/admin", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
     disabled = client.post("/admin/accounts/disable", data={"email": ADMIN}, follow_redirects=False)
     assert disabled.status_code == 303
     client.cookies.clear()
     client.cookies.set("ldh_admin", cookie)
     blocked = client.get("/admin", headers={"Accept": "application/json"}, follow_redirects=False)
     assert blocked.status_code == 401
-    login_blocked = client.post("/login", data={"email": ADMIN, "password": ADMIN_PASSWORD}, follow_redirects=False)
+    login_blocked = client.post("/login/admin", data={"email": ADMIN, "password": ADMIN_PASSWORD}, follow_redirects=False)
     assert login_blocked.status_code == 401
 
 
 def test_password_change_still_invalidates_cached_session(client, monkeypatch):
     _ready(monkeypatch)
-    first = client.post("/login", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
+    first = client.post("/login/admin", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
     cookie = first.cookies.get("ldh_admin")
     changed = client.post(
         "/admin/account/password",
@@ -258,7 +258,7 @@ def test_admin_table_pagination_preserves_filters(client):
 def test_warm_admin_page_makes_no_sheet_reads(client, monkeypatch):
     backend = _ready(monkeypatch)
     stop_activity_worker()
-    client.post("/login", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
+    client.post("/login/admin", data={"email": OWNER, "password": OWNER_PASSWORD}, follow_redirects=False)
     flush_activity()
     warm = client.get("/admin")
     assert warm.status_code == 200

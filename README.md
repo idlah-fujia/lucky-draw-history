@@ -8,7 +8,7 @@ Winner history is built in memory from three sources:
 - Supabase REST (`events`, `attendees`, `attendees_rf23_draft_backup`, `audit_log`), read with GET only
 - Sure-Win Spin Google Sheet (`Entries`, plus `Events` for labels), read with GET only when the Google env vars below are set. Missing credentials skip this source. Voided, spam, incomplete, test-event, and `8000xxxx` rows are left out. A spin already listed in Renocode for the same event, homeowner number, and designer number is kept once.
 
-Designers sign in at `/id/login` with the email and phone saved on the spin sheet. A 6-digit code is emailed only when those details match, and the page always shows the same “code is on its way” message. After sign-in, `/id` lists every win for that designer phone, including pre-Renocode, Renocode, and spin wins. Unclaimed wins show **Click here to claim**, which opens the existing claim form. Claim pages at `/claim/{token}` need that designer session; the email link is only a deep link. Admins sign in at `/login` with an email and password. `ADMIN_OWNER_EMAILS` seeds owner accounts. Owners with no password yet use **Forgot password** on `/login` to receive a set-password link. The shared break-glass password login has been removed. Submissions are written to a `Claims` tab, admin accounts live on an `Admins` tab, activity is written to an `Activity` tab, and proof files stay off the public site. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
+The site root `/` sends visitors to designer sign-in at `/login`. Designers sign in there with the email and phone saved on the spin sheet. A 6-digit code is emailed only when those details match, and the page always shows the same “code is on its way” message. The code form is `/login/code`. After sign-in, `/id` lists every win for that designer phone, including pre-Renocode, Renocode, and spin wins. Unclaimed wins show **Click here to claim**, which opens the existing claim form. Claim pages at `/claim/{token}` need that designer session; the email link is only a deep link. Admins sign in at `/login/admin` with an email and password. `ADMIN_OWNER_EMAILS` seeds owner accounts. Owners with no password yet use **Forgot password** on `/login/admin` to receive a set-password link. Old designer URLs `/id/login` and `/id/login/code` redirect to `/login` and `/login/code`. The shared break-glass password login has been removed. Submissions are written to a `Claims` tab, admin accounts live on an `Admins` tab, activity is written to an `Activity` tab, and proof files stay off the public site. The declaration and terms live in `app/claim_terms.json` and need Fu Jia’s approval before go-live.
 
 A Designer Name column shows the designer recorded with each win (pre-Renocode `designer`, Renocode `lucky_draw[].designer` backfilled from the audit log, or the spin sheet `designer_name`); it shows — when none was recorded. A Value column is filled only when the prize name itself states an amount (for example `$40 Grab voucher` or `IKEA100`). Names with no amount, such as `Grab Voucher` or a Dyson, stay blank. A Status column after Value shows Unclaimed, Claimed, Submitted, In progress, or Void for every signed-in viewer of a winner list. Admins change a status from the coloured pill dropdown on `/admin`; the new value saves immediately. Designers and staff see the pill only. Admins can also import the old redemption-form CSV from `/admin/status-import`. The winner list is a snapshot: the service pulls every configured source when it starts, again every Monday at 19:00 Asia/Singapore, and when an admin uses **Refresh now**. Pages keep showing the last snapshot while a refresh runs. A failed pull keeps the last good list. Designer claim pages read the spin Entries and Claims tabs from a short cache (about 3 minutes) that is cleared as soon as this app writes a claim. Status tab reads use the same short cache and are cleared as soon as this app writes a status. Admin account checks use an in-memory copy of the Admins tab, refreshed after every account write and at least every 10 minutes. Each encrypted file is base64 of a 12-byte IV plus AES-256-GCM ciphertext and tag (no extra data). `DATA_KEY` is the base64 form of the 32-byte key.
 
@@ -40,11 +40,11 @@ The app still starts if those variables are missing. Admin account sign-in needs
 ## Admin accounts
 
 1. Set `ADMIN_OWNER_EMAILS` to the owner address or addresses.
-2. Open `/login` and use **Forgot password**. The owner receives a single-use link that expires in 24 hours.
+2. Open `/login/admin` and use **Forgot password**. The owner receives a single-use link that expires in 24 hours.
 3. After the password is set, any signed-in admin can open `/admin/accounts` to create another admin, disable or enable an account, or send a reset link. Owner accounts cannot be disabled.
 4. `/admin/activity` lists designer, admin, and system events. `/admin/account` lets an admin change their own password.
 
-Passwords must be at least 8 characters and are stored only as scrypt hashes. Common passwords are rejected. Reset and invite emails never include a password. `/login/code` and `/admin/login/code` redirect to `/login`.
+Passwords must be at least 8 characters and are stored only as scrypt hashes. Common passwords are rejected. Reset and invite emails never include a password. Set-password links stay at `/login/set-password`. `/admin/login/code` redirects to `/login/admin`.
 
 ### Admins tab columns
 
@@ -66,9 +66,9 @@ The header is created if the tab is missing. Displayed status prefers an admin r
 
 ## Manual test checklist
 
-- Designer `/id/login` still asks for email and phone, then a 6-digit code, and `/id` shows that designer’s wins from every source, with **Click here to claim** on each unclaimed win.
-- Admin `/login` accepts email and password. A wrong password shows a generic error. Five failures lock the account for 15 minutes.
-- `/login/code` redirects to `/login`.
+- Designer `/login` still asks for email and phone, then a 6-digit code at `/login/code`, and `/id` shows that designer’s wins from every source, with **Click here to claim** on each unclaimed win.
+- Admin `/login/admin` accepts email and password. A wrong password shows a generic error. Five failures lock the account for 15 minutes.
+- Old `/id/login` and `/id/login/code` redirect to the new designer paths. `/admin/login/code` redirects to `/login/admin`.
 - Owner with no password uses Forgot password, sets a password from the email link, and signs in.
 - Create an admin, open the set-password link once, confirm a second use fails.
 - Disable that admin and confirm they cannot sign in. Confirm an owner cannot be disabled.

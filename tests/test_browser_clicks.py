@@ -97,7 +97,7 @@ def test_designer_login_button_is_visible_and_submits(demo_base, width, height):
         page = context.new_page()
         posts = []
         page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
-        page.goto(demo_base + "/id/login", wait_until="networkidle")
+        page.goto(demo_base + "/login", wait_until="networkidle")
         button = page.locator("button[type=submit]")
         button.scroll_into_view_if_needed()
         box = button.bounding_box()
@@ -107,8 +107,8 @@ def test_designer_login_button_is_visible_and_submits(demo_base, width, height):
         page.fill("#email", "nobody@example.test")
         page.fill("#phone", "31230001")
         button.click()
-        page.wait_for_url("**/id/login", timeout=8000)
-        assert any(url.endswith("/id/login") for url in posts)
+        page.wait_for_url("**/login", timeout=8000)
+        assert any(url.endswith("/login") for url in posts)
         assert "Enter the code" in page.locator("h1").inner_text()
         context.close()
         browser.close()
@@ -125,7 +125,7 @@ def test_claim_buttons_work_on_mobile_and_desktop(demo_base):
         for width, height in ((390, 844), (1440, 900)):
             context = browser.new_context(viewport={"width": width, "height": height}, has_touch=width < 768, is_mobile=width < 768)
             page = context.new_page()
-            page.goto(demo_base + "/id/login", wait_until="networkidle")
+            page.goto(demo_base + "/login", wait_until="networkidle")
             page.fill("#email", "robin@example.test")
             page.fill("#phone", ID_A)
             page.locator("button[type=submit]").click()
