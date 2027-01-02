@@ -108,8 +108,9 @@ CSRF_FAILED = "This form expired or was sent from another site. Reload the page 
 # Reachable without signing in. None of these return winner data.
 PUBLIC_PATHS = {
     "/login",
-    "/admin/login",
     "/login/code",
+    "/login/admin",
+    "/admin/login",
     "/admin/login/code",
     "/login/forgot",
     "/login/set-password",
@@ -123,8 +124,9 @@ PUBLIC_PATHS = {
 DOCS_PATHS = {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"}
 LOGIN_PATHS = {
     "/login",
-    "/admin/login",
     "/login/code",
+    "/login/admin",
+    "/admin/login",
     "/admin/login/code",
     "/login/forgot",
     "/login/set-password",
@@ -400,9 +402,9 @@ async def require_sign_in(request: Request, call_next):
             response = await call_next(request)
             return _finish(request, response)
         if _wants_html_page(request):
-            target = "/id/login"
+            target = "/login"
             if request.method == "GET":
-                target = "/id/login?next=" + quote(path, safe="/")
+                target = "/login?next=" + quote(path, safe="/")
             return _finish(request, RedirectResponse(target, status_code=303))
         return _finish(request, JSONResponse({"detail": "Unauthorized"}, status_code=401))
     if _is_public(path) or signed_in:
@@ -417,12 +419,15 @@ async def require_sign_in(request: Request, call_next):
         return _finish(request, RedirectResponse("/id", status_code=303))
     if not owner_emails() and not configured_viewer_password():
         if _wants_html_page(request):
-            return _finish(request, RedirectResponse("/login", status_code=303))
+            target = "/login" if path in ("/", "") else "/login/admin"
+            return _finish(request, RedirectResponse(target, status_code=303))
         return _finish(request, JSONResponse({"detail": "Sign-in is not configured"}, status_code=503))
     if _wants_html_page(request):
-        target = "/login"
-        if path not in ("/", "") and request.method == "GET":
-            target = "/login?next=" + quote(path, safe="/")
+        if path in ("/", ""):
+            return _finish(request, RedirectResponse("/login", status_code=303))
+        target = "/login/admin"
+        if request.method == "GET":
+            target = "/login/admin?next=" + quote(path, safe="/")
         return _finish(request, RedirectResponse(target, status_code=303))
     return _finish(request, JSONResponse({"detail": "Unauthorized"}, status_code=401))
 
@@ -596,7 +601,14 @@ def _admin_login_success(request: Request, account: dict[str, str], next: str):
     return response
 
 
-@app.get("/login", response_class=HTMLResponse)
+def _moved_login(request: Request, target: str) -> RedirectResponse:
+    query = request.url.query
+    location = target + (("?" + query) if query else "")
+    status = 301 if request.method in ("GET", "HEAD") else 307
+    return RedirectResponse(location, status_code=status)
+
+
+@app.get("/login/admin", response_class=HTMLResponse)
 @app.get("/admin/login", response_class=HTMLResponse)
 def login_form(request: Request, next: str = ""):
     if _is_signed_in(request):
@@ -605,7 +617,7 @@ def login_form(request: Request, next: str = ""):
     return _login_page(request, error=error, next=next)
 
 
-@app.post("/login")
+@app.post("/login/admin")
 @app.post("/admin/login")
 def login(
     request: Request,
@@ -664,12 +676,9 @@ def login(
     return _admin_login_success(request, live, next)
 
 
-@app.get("/login/code")
-@app.get("/admin/login/code")
-@app.post("/login/code")
-@app.post("/admin/login/code")
-def admin_code_redirect():
-    return RedirectResponse("/login", status_code=303)
+@app.api_route("/admin/login/code", methods=["GET", "HEAD", "POST"])
+def admin_code_redirect(request: Request):
+    return _moved_login(request, "/login/admin")
 
 
 @app.get("/login/forgot", response_class=HTMLResponse)
@@ -759,7 +768,7 @@ def logout(request: Request, csrf_token: str = Form("")):
         result="ok",
         request=request,
     )
-    response = RedirectResponse("/login", status_code=303)
+    response = RedirectResponse("/login/admin", status_code=303)
     _clear_cookie(response, request, SESSION_COOKIE)
     _clear_cookie(response, request, ADMIN_COOKIE)
     _clear_cookie(response, request, PHONE_COOKIE)

@@ -29,7 +29,8 @@ BASE = os.environ.get("DEMO_BASE", "http://127.0.0.1:43123")
 WIDTHS = (390, 768, 1024, 1440)
 PAGES = (
     ("lookup", "/"),
-    ("id_login", "/id/login"),
+    ("id_login", "/login"),
+    ("admin_login", "/login/admin"),
     ("id_dashboard", "/id"),
     ("claim", None),
     ("admin_list", "/admin"),
@@ -53,10 +54,10 @@ def wait_for_server(url: str, timeout: float = 20) -> None:
 
 
 def csrf_and_login(client: httpx.Client) -> None:
-    client.get("/login")
+    client.get("/login/admin")
     token = client.cookies.get("ldh_csrf") or ""
     response = client.post(
-        "/login",
+        "/login/admin",
         data={"email": "owner@example.test", "password": PASSWORD, "csrf_token": token},
         follow_redirects=False,
     )

@@ -68,7 +68,24 @@ def _send_code(email: str, code: str) -> None:
     _maybe_dev_code(code)
 
 
-@router.get("/id/login", response_class=HTMLResponse)
+def _moved(request: Request, target: str) -> RedirectResponse:
+    query = request.url.query
+    location = target + (("?" + query) if query else "")
+    status = 301 if request.method in ("GET", "HEAD") else 307
+    return RedirectResponse(location, status_code=status)
+
+
+@router.api_route("/id/login", methods=["GET", "HEAD", "POST"])
+def old_id_login(request: Request):
+    return _moved(request, "/login")
+
+
+@router.api_route("/id/login/code", methods=["GET", "HEAD", "POST"])
+def old_id_login_code(request: Request):
+    return _moved(request, "/login/code")
+
+
+@router.get("/login", response_class=HTMLResponse)
 def id_login_form(request: Request, next: str = ""):
     if current_designer(request):
         return RedirectResponse(_safe_next(next), status_code=303)
@@ -82,7 +99,7 @@ def id_login_form(request: Request, next: str = ""):
     )
 
 
-@router.post("/id/login")
+@router.post("/login")
 def id_login(request: Request, email: str = Form(""), phone: str = Form(""), next: str = Form(""), csrf_token: str = Form("")):
     main_app = _helpers()
     rejected = main_app._csrf_token_rejected(request, csrf_token)
@@ -125,12 +142,12 @@ def id_login(request: Request, email: str = Form(""), phone: str = Form(""), nex
     return response
 
 
-@router.get("/id/login/code", response_class=HTMLResponse)
+@router.get("/login/code", response_class=HTMLResponse)
 def id_code_form(request: Request, next: str = ""):
     return _page(request, "id_code.html", title="Enter sign-in code", next=_safe_next(next) if next else "", notice=CODE_SENT, error="")
 
 
-@router.post("/id/login/code")
+@router.post("/login/code")
 def id_code(request: Request, code: str = Form(""), next: str = Form(""), csrf_token: str = Form("")):
     main_app = _helpers()
     rejected = main_app._csrf_token_rejected(request, csrf_token)
@@ -186,7 +203,7 @@ def id_logout(request: Request, csrf_token: str = Form("")):
         result="ok",
         request=request,
     )
-    response = RedirectResponse("/id/login", status_code=303)
+    response = RedirectResponse("/login", status_code=303)
     main_app._clear_cookie(response, request, ID_COOKIE)
     return response
 
@@ -230,7 +247,7 @@ def _claim_url_for_row(row: dict[str, str], status: str) -> str:
 def id_dashboard(request: Request):
     designer = current_designer(request)
     if not designer:
-        return RedirectResponse("/id/login?next=/id", status_code=303)
+        return RedirectResponse("/login?next=/id", status_code=303)
     snapshot, _updated, _err, _loaded = store.snapshot()
     owned = [row for row in snapshot if designer_owns_row(row, designer)]
     # Keep spin-only wins visible even if the history snapshot has not picked them up yet.

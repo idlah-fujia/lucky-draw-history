@@ -11,7 +11,7 @@
   </div>
 </section>
 <section class="panel narrow lift-card auth-card">
-  <form method="post" action="/login/code" class="stack">
+  <form method="post" action="/login/admin" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <label for="code">6-digit code</label>

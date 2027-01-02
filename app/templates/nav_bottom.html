@@ -3,7 +3,7 @@
 {% set signed_viewer = role == "viewer" %}
 {% set designer_area = path == "/id" or path.startswith("/claim/") %}
 {% set staff_area = signed_admin or signed_viewer %}
-{% set show_nav = (staff_area or designer_area) and path not in ["/login", "/admin/login", "/login/forgot", "/login/set-password", "/id/login", "/id/login/code"] %}
+{% set show_nav = (staff_area or designer_area) and path not in ["/login", "/login/code", "/login/admin", "/admin/login", "/login/forgot", "/login/set-password", "/id/login", "/id/login/code"] %}
 
 {% if show_nav %}
 <nav class="nav-bottom glass" aria-label="Primary">

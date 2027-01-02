@@ -75,11 +75,11 @@ def _ready(monkeypatch):
 
 
 def _sign_in(client):
-    client.post("/id/login", data={"email": "robin@example.test", "phone": ID_A})
+    client.post("/login", data={"email": "robin@example.test", "phone": ID_A})
     from app.claim_mail import sent_messages
 
     code = sent_messages()[-1]["body"].split("code is ", 1)[1].split(".", 1)[0]
-    verified = client.post("/id/login/code", data={"code": code}, follow_redirects=False)
+    verified = client.post("/login/code", data={"code": code}, follow_redirects=False)
     assert verified.status_code == 303
 
 
@@ -87,23 +87,24 @@ def test_id_requires_verified_session(client, monkeypatch):
     _ready(monkeypatch)
     blocked = client.get("/id", headers=BROWSER, follow_redirects=False)
     assert blocked.status_code == 303
-    assert blocked.headers["location"].startswith("/id/login")
+    assert blocked.headers["location"].startswith("/login")
     api = client.get("/id", headers={"Accept": "application/json"}, follow_redirects=False)
     assert api.status_code == 401
     claim = client.get("/claim/" + issue_claim_token("pre:p1", SECRET), headers=BROWSER, follow_redirects=False)
     assert claim.status_code == 303
-    assert claim.headers["location"].startswith("/id/login")
+    assert claim.headers["location"].startswith("/login")
 
 
 def test_login_form_posts_to_id_login(client):
-    page = client.get("/id/login")
+    page = client.get("/login")
     assert page.status_code == 200
     assert 'method="post"' in page.text
-    assert 'action="/id/login"' in page.text
+    assert 'action="/login"' in page.text
     assert 'type="submit"' in page.text
     assert "Send code" in page.text
-    login = client.get("/login")
-    assert 'href="/id/login"' in login.text
+    login = client.get("/login/admin")
+    assert 'href="/login"' in login.text
+    assert 'href="/login/admin"' in page.text
     assert "Break-glass" not in login.text
 
 
@@ -151,7 +152,7 @@ def test_whole_row_status_classes_are_rendered(client, monkeypatch):
     upsert_status(win_id="pre:p1", status="claimed", source="admin", updated_by=OWNER_EMAIL)
     upsert_status(win_id="rc:RF2:12[0]", status="submitted", source="admin", updated_by=OWNER_EMAIL)
     ensure_test_admin()
-    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     admin = client.get("/admin")
     assert "status-row-claimed" in admin.text
     assert "status-row-submitted" in admin.text

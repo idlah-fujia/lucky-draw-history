@@ -15,8 +15,10 @@ logger = logging.getLogger("lucky_draw.audit")
 _EVENT_BY_ROUTE = {
     ("GET", "/"): "lookup_form",
     ("GET", "/login"): "login_form",
+    ("GET", "/login/admin"): "login_form",
     ("GET", "/admin/login"): "login_form",
     ("POST", "/login"): "login",
+    ("POST", "/login/admin"): "login",
     ("POST", "/admin/login"): "login",
     ("POST", "/logout"): "logout",
     ("POST", "/admin/logout"): "logout",
@@ -45,7 +47,7 @@ def public_path(path: str) -> str:
 def event_name(method: str, path: str, status: int) -> str:
     if status == 403 and path.startswith("/admin"):
         return "admin_forbidden"
-    if status in (401, 303) and path not in ("/login", "/admin/login") and method in ("GET", "HEAD", "POST"):
+    if status in (401, 303) and path not in ("/login", "/login/code", "/login/admin", "/admin/login") and method in ("GET", "HEAD", "POST"):
         if status == 401:
             return "unauthorized"
     if status == 403 and method == "POST":

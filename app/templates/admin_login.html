@@ -11,7 +11,7 @@
   </div>
 </section>
 <section class="panel narrow lift-card auth-card">
-  <form method="post" action="/login" class="stack">
+  <form method="post" action="/login/admin" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     <label for="email">Email</label>
@@ -23,6 +23,6 @@
     <button type="submit">Sign in</button>
   </form>
   <p class="quiet-link"><a href="/login/forgot">Forgot password</a></p>
-  <p class="quiet-link"><a href="/id/login">Designer sign in</a></p>
+  <p class="quiet-link"><a href="/login">Designer sign in</a></p>
 </section>
 {% endblock %}

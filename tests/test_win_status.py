@@ -41,7 +41,7 @@ FORM_HEADER = (
 
 def sign_in(client):
     ensure_test_admin()
-    response = client.post("/login", data={"email": OWNER_EMAIL, "password": PASSWORD}, follow_redirects=False)
+    response = client.post("/login/admin", data={"email": OWNER_EMAIL, "password": PASSWORD}, follow_redirects=False)
     assert response.status_code == 303
     return response
 
@@ -444,7 +444,7 @@ def test_admin_only_edit_and_import(client):
 def test_viewer_and_designer_cannot_change_status(client, monkeypatch):
     _backend()
     monkeypatch.setenv("VIEWER_PASSWORD", "viewer-password")
-    client.post("/login", data={"password": "viewer-password"}, follow_redirects=False)
+    client.post("/login/admin", data={"password": "viewer-password"}, follow_redirects=False)
     denied = client.post("/admin/status", data={"win_id": "pre:p1", "status": "void"}, headers=BROWSER, follow_redirects=False)
     assert denied.status_code == 403
     import_denied = client.get("/admin/status-import", headers=BROWSER, follow_redirects=False)
@@ -488,11 +488,11 @@ def test_badges_on_staff_results_and_designer_dashboard(client, monkeypatch):
 
     set_mail_sender(lambda _message: None)
     client.post("/logout")
-    client.post("/id/login", data={"email": "robin@example.test", "phone": ID_A})
+    client.post("/login", data={"email": "robin@example.test", "phone": ID_A})
     from app.claim_mail import sent_messages
 
     code = sent_messages()[-1]["body"].split("code is ", 1)[1].split(".", 1)[0]
-    client.post("/id/login/code", data={"code": code}, follow_redirects=False)
+    client.post("/login/code", data={"code": code}, follow_redirects=False)
     dash = client.get("/id")
     assert dash.status_code == 200
     assert "status-badge" in dash.text

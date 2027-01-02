@@ -35,13 +35,13 @@ def _backend(**entry_overrides) -> MemoryClaimBackend:
 
 def _sign_in_designer(client, email="robin@example.test", phone=ID_A):
     set_mail_sender(lambda _message: None)
-    sent = client.post("/id/login", data={"email": email, "phone": phone}, follow_redirects=False)
+    sent = client.post("/login", data={"email": email, "phone": phone}, follow_redirects=False)
     assert sent.status_code == 200
     from app.claim_mail import sent_messages
 
     body = sent_messages()[-1]["body"]
     code = body.split("code is ", 1)[1].split(".", 1)[0]
-    verified = client.post("/id/login/code", data={"code": code}, follow_redirects=False)
+    verified = client.post("/login/code", data={"code": code}, follow_redirects=False)
     assert verified.status_code == 303
     return code
 
@@ -120,7 +120,7 @@ def test_token_round_trip_and_forgery():
 def test_claim_routes_fail_closed_without_secret(client, monkeypatch, tmp_path):
     blocked = client.get("/claim/anything", headers=BROWSER, follow_redirects=False)
     assert blocked.status_code == 303
-    assert blocked.headers["location"].startswith("/id/login")
+    assert blocked.headers["location"].startswith("/login")
     _ready(monkeypatch, tmp_path)
     monkeypatch.delenv("CLAIM_LINK_SECRET", raising=False)
     _sign_in_designer(client)
@@ -288,7 +288,7 @@ def test_status_auto_progress_and_admin_delivered_only(client, monkeypatch, tmp_
     from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
 
     ensure_test_admin()
-    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     marked = client.post(
         f"/admin/claims/{claim['claim_id']}/status",
         data={"status": "delivered"},
@@ -313,7 +313,7 @@ def test_admin_can_set_in_progress_early_and_reopen(client, monkeypatch, tmp_pat
     from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
 
     ensure_test_admin()
-    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     early = client.post(
         f"/admin/claims/{claim_id}/status",
         data={"status": "in_progress"},
@@ -337,7 +337,7 @@ def test_claim_routes_are_public_and_admin_routes_stay_locked(client, monkeypatc
     token = issue_claim_token("ABCD2345", SECRET)
     public = client.get(f"/claim/{token}", headers=BROWSER, follow_redirects=False)
     assert public.status_code == 303
-    assert public.headers["location"].startswith("/id/login")
+    assert public.headers["location"].startswith("/login")
     _sign_in_designer(client)
     opened = client.get(f"/claim/{token}", headers=BROWSER, follow_redirects=False)
     assert opened.status_code == 200
@@ -352,7 +352,7 @@ def test_claim_routes_are_public_and_admin_routes_stay_locked(client, monkeypatc
     from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
 
     ensure_test_admin()
-    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     # Viewer cannot open claims.
     client.post("/logout", follow_redirects=False)
 
@@ -360,7 +360,7 @@ def test_claim_routes_are_public_and_admin_routes_stay_locked(client, monkeypatc
 def test_viewer_cannot_open_admin_claims(client, monkeypatch, tmp_path):
     monkeypatch.setenv("VIEWER_PASSWORD", "test-viewer-password")
     _ready(monkeypatch, tmp_path)
-    client.post("/login", data={"password": "test-viewer-password"}, follow_redirects=False)
+    client.post("/login/admin", data={"password": "test-viewer-password"}, follow_redirects=False)
     response = client.get("/admin/claims", headers={"Accept": "application/json"})
     assert response.status_code == 403
 
@@ -377,7 +377,7 @@ def test_admin_can_download_proof_and_public_cannot(client, monkeypatch, tmp_pat
     from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
 
     ensure_test_admin()
-    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
+    client.post("/login/admin", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     download = client.get(f"/admin/claims/{claim['claim_id']}/proof/0")
     assert download.status_code == 200
     assert download.content.startswith(b"\xff\xd8\xff")
