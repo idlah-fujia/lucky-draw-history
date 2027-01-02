@@ -582,6 +582,20 @@ select.status-void {
   border-color: #b0aaa2;
 }
 
+.claim-test-badge,
+.status-pill.claim-test-badge,
+.status-badge.claim-test-badge,
+.status-pill.status-badge.claim-test-badge {
+  min-width: 0;
+  min-height: 0;
+  margin-left: 8px;
+  padding: 2px 8px;
+  background-color: #f4d6d6;
+  color: #6d1c1c;
+  border-color: #c97a7a;
+  font-size: 0.75rem;
+}
+
 .status-legend {
   display: flex;
   flex-wrap: wrap;

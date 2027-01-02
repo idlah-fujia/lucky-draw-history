@@ -5,6 +5,7 @@
     <p class="eyebrow">Admin</p>
     <h1>Prize claim</h1>
     <p class="status-pill">{{ claim.status_label }}</p>
+    {% if claim.is_test %}<p class="status-pill status-badge claim-test-badge">TEST</p>{% endif %}
   </div>
   <dl class="win-facts">
     <div><dt>Claim</dt><dd>{{ claim.claim_id }}</dd></div>

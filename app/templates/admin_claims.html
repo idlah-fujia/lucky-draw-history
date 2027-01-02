@@ -58,7 +58,10 @@
       <tbody>
         {% for row in rows %}
         <tr class="row-card lift-card">
-          <td data-label="Claim"><a href="/admin/claims/{{ row.claim_id }}">{{ row.claim_id }}</a></td>
+          <td data-label="Claim">
+            <a href="/admin/claims/{{ row.claim_id }}">{{ row.claim_id }}</a>
+            {% if row.is_test %}<span class="status-pill status-badge claim-test-badge">TEST</span>{% endif %}
+          </td>
           <td data-label="Event">{{ row.event or "—" }}</td>
           <td data-label="Designer">{{ row.designer_name or "—" }}</td>
           <td data-label="Prize">{{ row.prize_label or "—" }}</td>
