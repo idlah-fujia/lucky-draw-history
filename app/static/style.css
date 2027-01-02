@@ -46,13 +46,16 @@
   --glass: rgba(250, 249, 255, 0.94);
   --tap: 44px;
   --content: 1200px;
+  --nav-bottom-offset: 12px;
+  --nav-bottom-bar: 60px;
+  --nav-bottom-clearance: 88px;
   color-scheme: light;
 }
 
 * { box-sizing: border-box; }
 
 html, body { margin: 0; padding: 0; max-width: 100%; }
-html { overflow-x: clip; scroll-padding-bottom: 148px; scroll-padding-top: 88px; }
+html { overflow-x: clip; scroll-padding-bottom: 88px; scroll-padding-top: 88px; }
 
 body {
   min-height: 100vh;
@@ -203,18 +206,6 @@ main.shell {
   color: var(--idlah-white);
 }
 
-.has-app-nav {
-  padding-bottom: 168px;
-}
-
-.has-app-nav main {
-  padding-bottom: 36px;
-}
-
-.has-app-nav .site-footer {
-  margin-bottom: 20px;
-}
-
 button,
 .button-link,
 .claim-link,
@@ -222,12 +213,8 @@ button,
 .stack button {
   position: relative;
   z-index: 2;
-  scroll-margin-bottom: 120px;
+  scroll-margin-bottom: 24px;
   scroll-margin-top: 88px;
-}
-
-.has-app-nav .site-footer {
-  margin-bottom: 20px;
 }
 
 .nav-bottom {
@@ -239,6 +226,40 @@ button,
   border-radius: 22px;
   padding: 8px;
   box-shadow: var(--shadow);
+}
+
+@media (max-width: 767px) {
+  .nav-bottom {
+    bottom: 12px;
+    bottom: calc(12px + constant(safe-area-inset-bottom));
+    bottom: calc(var(--nav-bottom-offset) + env(safe-area-inset-bottom, 0px));
+  }
+  .has-app-nav {
+    padding-bottom: 88px;
+    padding-bottom: calc(80px + constant(safe-area-inset-bottom));
+    padding-bottom: calc(var(--nav-bottom-clearance) + env(safe-area-inset-bottom, 0px));
+  }
+  .has-app-nav main {
+    padding-bottom: 20px;
+  }
+  .has-app-nav .site-footer {
+    margin-bottom: 12px;
+  }
+  html {
+    scroll-padding-bottom: 88px;
+    scroll-padding-bottom: calc(80px + constant(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(var(--nav-bottom-clearance) + env(safe-area-inset-bottom, 0px));
+  }
+  button,
+  .button-link,
+  .claim-link,
+  .claim-status-link,
+  .stack button,
+  .stack .button-link {
+    scroll-margin-bottom: 88px;
+    scroll-margin-bottom: calc(80px + constant(safe-area-inset-bottom));
+    scroll-margin-bottom: calc(var(--nav-bottom-clearance) + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .nav-bottom ul {
@@ -862,6 +883,7 @@ a:focus-visible {
   table td[data-label="Claim"] {
     flex-wrap: wrap;
     align-items: center;
+    gap: 8px;
   }
   .table-wrap.is-swipe table tbody {
     display: flex;

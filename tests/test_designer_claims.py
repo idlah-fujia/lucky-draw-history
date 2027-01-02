@@ -116,7 +116,9 @@ def test_dashboard_lists_all_sources_with_claim_buttons(client, monkeypatch):
     assert "Jo Tan" in dash.text
     assert "Alex Ng" in dash.text
     assert "Sam Ong" not in dash.text
-    assert dash.text.count("Click here to claim") >= 3
+    assert dash.text.count("Click here to claim") == 3
+    assert 'data-label="Claim"' not in dash.text
+    assert "claim-status-link" in dash.text
     assert "status-row-unclaimed" in dash.text
     for win_id in ("pre:p1", "rc:RF2:12[0]"):
         token = issue_claim_token(win_id, SECRET)
@@ -155,6 +157,9 @@ def test_whole_row_status_classes_are_rendered(client, monkeypatch):
     assert "status-row-submitted" in admin.text
     assert "status-row-unclaimed" in admin.text
     css = client.get("/static/style.css").text
+    assert "safe-area-inset-bottom" in css
+    assert "--nav-bottom-clearance" in css
+    assert ":has(" not in css
     assert "status-row-claimed" in css
     assert "status-row-submitted" in css
     assert "status-row-in_progress" in css

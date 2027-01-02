@@ -154,5 +154,21 @@ def test_claim_buttons_work_on_mobile_and_desktop(demo_base):
             assert _hits_control(page, "button[type=submit]")
             start.click()
             page.wait_for_selector("#delivery_address")
+            if width < 768:
+                page.goto(demo_base + "/id", wait_until="networkidle")
+                page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+                overlap = page.evaluate(
+                    """() => {
+                      const nav = document.querySelector('.nav-bottom');
+                      if (!nav) return false;
+                      const navTop = nav.getBoundingClientRect().top;
+                      const nodes = [...document.querySelectorAll('main a, main button, main td, footer')];
+                      return nodes.some((node) => {
+                        const rect = node.getBoundingClientRect();
+                        return rect.height > 0 && rect.bottom > navTop + 1 && rect.top < navTop;
+                      });
+                    }"""
+                )
+                assert overlap is False
             context.close()
         browser.close()

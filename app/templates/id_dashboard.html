@@ -25,7 +25,6 @@
           <th>Prize</th>
           <th>Spin date</th>
           <th>Status</th>
-          <th>Claim</th>
         </tr>
       </thead>
       <tbody>
@@ -43,15 +42,9 @@
               {% with status=row.status, label=row.status_label %}
                 {% include "status_badge.html" %}
               {% endwith %}
-            {% endif %}
-          </td>
-          <td data-label="Claim">
-            {% if row.can_claim and row.claim_url %}
-              <a class="claim-link" href="{{ row.claim_url }}">Click here to claim</a>
-            {% elif row.claim_url and row.status != "void" %}
-              <a class="claim-link" href="{{ row.claim_url }}">View claim</a>
-            {% else %}
-              —
+              {% if row.claim_url and row.status != "void" %}
+                <a class="claim-link" href="{{ row.claim_url }}">View claim</a>
+              {% endif %}
             {% endif %}
           </td>
         </tr>
