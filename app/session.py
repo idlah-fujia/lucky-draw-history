@@ -10,11 +10,13 @@ import os
 import secrets
 import time
 
+from app import session_ttl
+
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "ldh_session"
 PHONE_COOKIE = "ldh_phone"
-MAX_AGE = 12 * 60 * 60
+MAX_AGE = 24 * 60 * 60
 PHONE_MAX_AGE = 5 * 60
 
 _ephemeral = ""
@@ -82,10 +84,13 @@ def configured_viewer_password() -> str:
     return os.environ.get("VIEWER_PASSWORD", "").strip()
 
 
-def issue_session_token(role: str) -> str:
+def issue_session_token(role: str, *, issued_at: int | None = None, last_activity: int | None = None) -> str:
     if role not in ("admin", "viewer"):
         raise ValueError("unknown session role")
-    body = f"{role}:{int(time.time()) + MAX_AGE}:{_password_fingerprint(role)}".encode("ascii")
+    stamp = session_ttl.now()
+    issued = int(issued_at if issued_at is not None else stamp)
+    seen = int(last_activity if last_activity is not None else stamp)
+    body = f"{role}:{issued}:{seen}:{_password_fingerprint(role)}".encode("ascii")
     return _sign(body)
 
 
@@ -93,31 +98,64 @@ def issue_admin_token() -> str:
     return issue_session_token("admin")
 
 
-def session_role(token: str | None) -> str | None:
+def inspect_session_role(token: str | None) -> tuple[str | None, str, dict[str, str] | None]:
     raw = _unsign(token or "")
     if raw is None:
-        return None
+        return None, "", None
     try:
-        role, expiry, fingerprint = raw.decode("ascii").split(":", 2)
+        parts = raw.decode("ascii").split(":")
     except ValueError:
-        return None
+        return None, "", None
+    if len(parts) == 3:
+        role, _expiry, fingerprint = parts
+        if role != "viewer" or not configured_viewer_password():
+            return None, "", None
+        expected = _password_fingerprint("viewer")
+        if not hmac.compare_digest(fingerprint, expected):
+            return None, "", None
+        return "viewer", "legacy", {"role": "viewer"}
+    if len(parts) != 4:
+        return None, "", None
+    role, issued_raw, seen_raw, fingerprint = parts
     if role == "admin":
         # Shared ADMIN_PASSWORD sessions are no longer accepted.
-        return None
-    elif role == "viewer":
-        if not configured_viewer_password():
-            return None
-        expected = _password_fingerprint("viewer")
-    else:
-        return None
+        return None, "", None
+    if role != "viewer":
+        return None, "", None
+    if not configured_viewer_password():
+        return None, "", None
+    expected = _password_fingerprint("viewer")
     if not hmac.compare_digest(fingerprint, expected):
-        return None
+        return None, "", None
     try:
-        if int(expiry) < int(time.time()):
-            return None
+        issued_at = int(issued_raw)
+        last_activity = int(seen_raw)
     except ValueError:
+        return None, "", None
+    payload = {"role": "viewer", "issued_at": str(issued_at), "last_activity": str(last_activity)}
+    reason = session_ttl.expiry_reason(issued_at, last_activity)
+    if reason:
+        return "viewer", reason, payload
+    return "viewer", "", payload
+
+
+def session_role(token: str | None) -> str | None:
+    role, reason, _payload = inspect_session_role(token)
+    if reason:
         return None
     return role
+
+
+def refresh_session_token(payload: dict[str, str]) -> str:
+    return issue_session_token(
+        payload.get("role") or "viewer",
+        issued_at=int(payload.get("issued_at") or session_ttl.now()),
+        last_activity=session_ttl.now(),
+    )
+
+
+def cookie_max_age() -> int:
+    return session_ttl.session_max_age_seconds()
 
 
 def admin_token_ok(token: str | None) -> bool:
