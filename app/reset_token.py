@@ -14,19 +14,29 @@ def issue_reset_token(*, email: str, nonce: str) -> str:
     return _sign(body)
 
 
-def read_reset_token(token: str | None) -> dict[str, str] | None:
+def reset_token_problem(token: str | None) -> str:
     raw = _unsign(token or "")
     if raw is None:
-        return None
+        return "invalid"
     try:
         kind, email, nonce, expiry = raw.decode("utf-8").split(":", 3)
     except ValueError:
-        return None
+        return "invalid"
     if kind != "setpw" or "@" not in email or not nonce:
-        return None
+        return "invalid"
     try:
         if int(expiry) < int(time.time()):
-            return None
+            return "expired"
     except ValueError:
+        return "invalid"
+    return ""
+
+
+def read_reset_token(token: str | None) -> dict[str, str] | None:
+    if reset_token_problem(token):
         return None
+    raw = _unsign(token or "")
+    if raw is None:
+        return None
+    _kind, email, nonce, _expiry = raw.decode("utf-8").split(":", 3)
     return {"email": email, "nonce": nonce}

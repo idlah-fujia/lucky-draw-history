@@ -15,8 +15,8 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-os.environ.setdefault("ADMIN_PASSWORD", "demo-admin-password")
-os.environ.setdefault("ADMIN_PASSWORD_LOGIN", "1")
+os.environ.setdefault("ADMIN_OWNER_EMAILS", "owner@example.test")
+os.environ.setdefault("DEMO_ADMIN_PASSWORD", "demo-admin-password")
 os.environ.setdefault("SESSION_SECRET", "demo-session-secret-value")
 os.environ.setdefault("CLAIM_LINK_SECRET", "claim-link-secret-for-demo")
 os.environ.setdefault("SKIP_STARTUP_REFRESH", "1")
@@ -37,7 +37,7 @@ PAGES = (
     ("activity", "/admin/activity"),
 )
 ARTIFACTS = Path(os.environ.get("ARTIFACT_DIR", "/opt/cursor/artifacts/responsive"))
-PASSWORD = os.environ.get("ADMIN_PASSWORD", "demo-admin-password")
+PASSWORD = os.environ.get("DEMO_ADMIN_PASSWORD", "demo-admin-password")
 
 
 def wait_for_server(url: str, timeout: float = 20) -> None:
@@ -55,7 +55,11 @@ def wait_for_server(url: str, timeout: float = 20) -> None:
 def csrf_and_login(client: httpx.Client) -> None:
     client.get("/login")
     token = client.cookies.get("ldh_csrf") or ""
-    response = client.post("/login", data={"password": PASSWORD, "csrf_token": token}, follow_redirects=False)
+    response = client.post(
+        "/login",
+        data={"email": "owner@example.test", "password": PASSWORD, "csrf_token": token},
+        follow_redirects=False,
+    )
     if response.status_code != 303:
         raise RuntimeError(f"admin login failed: {response.status_code} {response.text[:200]}")
 
@@ -133,8 +137,7 @@ def main() -> int:
     env = os.environ.copy()
     env.update(
         {
-            "ADMIN_PASSWORD": PASSWORD,
-            "ADMIN_PASSWORD_LOGIN": "1",
+            "DEMO_ADMIN_PASSWORD": PASSWORD,
             "ADMIN_OWNER_EMAILS": "owner@example.test",
             "SESSION_SECRET": "demo-session-secret-value",
             "SKIP_STARTUP_REFRESH": "1",

@@ -285,7 +285,10 @@ def test_status_auto_progress_and_admin_delivered_only(client, monkeypatch, tmp_
     )
     assert denied.status_code == 401
 
-    client.post("/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
+
+    ensure_test_admin()
+    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     marked = client.post(
         f"/admin/claims/{claim['claim_id']}/status",
         data={"status": "delivered"},
@@ -307,7 +310,10 @@ def test_admin_can_set_in_progress_early_and_reopen(client, monkeypatch, tmp_pat
     token = issue_claim_token("ABCD2345", SECRET)
     assert _submit_flow(client, token).status_code == 303
     claim_id = list_claims()[0]["claim_id"]
-    client.post("/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
+
+    ensure_test_admin()
+    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     early = client.post(
         f"/admin/claims/{claim_id}/status",
         data={"status": "in_progress"},
@@ -343,7 +349,10 @@ def test_claim_routes_are_public_and_admin_routes_stay_locked(client, monkeypatc
     home = client.get("/", headers=BROWSER, follow_redirects=False)
     assert home.status_code == 303
 
-    client.post("/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
+
+    ensure_test_admin()
+    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     # Viewer cannot open claims.
     client.post("/logout", follow_redirects=False)
 
@@ -365,7 +374,10 @@ def test_admin_can_download_proof_and_public_cannot(client, monkeypatch, tmp_pat
     claim = list_claims()[0]
     public = client.get(f"/admin/claims/{claim['claim_id']}/proof/0", headers={"Accept": "application/json"})
     assert public.status_code == 401
-    client.post("/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    from tests.conftest import OWNER_EMAIL, OWNER_PASSWORD, ensure_test_admin
+
+    ensure_test_admin()
+    client.post("/login", data={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, follow_redirects=False)
     download = client.get(f"/admin/claims/{claim['claim_id']}/proof/0")
     assert download.status_code == 200
     assert download.content.startswith(b"\xff\xd8\xff")

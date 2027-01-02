@@ -45,9 +45,9 @@ from app.claim_routes import router as claim_router
 from app.claim_token import claim_base_url
 from app.id_routes import current_designer, router as id_router
 from app.id_session import ID_COOKIE
-from app.identity import break_glass_enabled, normalize_email, owner_emails
+from app.identity import normalize_email, owner_emails
 from app.passwords import password_problem
-from app.reset_token import issue_reset_token, read_reset_token
+from app.reset_token import issue_reset_token, read_reset_token, reset_token_problem
 from app.csrf import (
     CSRF_COOKIE,
     csrf_tokens_match,
@@ -60,6 +60,7 @@ from app.fields import DISPLAY_FIELDS, FIELDS, STORED_KEYS
 from app.phones import normalize_phone, phone_tokens
 from app.status_import import apply_import, get_preview, preview_csv, preview_import
 from app.win_status import (
+    STATUS_CHOICE_LABELS,
     STATUS_LABELS,
     WIN_STATUSES,
     StatusError,
@@ -73,7 +74,6 @@ from app.session import (
     PHONE_COOKIE,
     PHONE_MAX_AGE,
     SESSION_COOKIE,
-    configured_password,
     configured_viewer_password,
     issue_phone_token,
     issue_session_token,
@@ -95,10 +95,11 @@ INVALID_NUMBER = "Enter an 8-digit phone number. Spaces, dashes, and a leading +
 LOOKUP_LIMIT = "Too many lookups. Wait a minute and try again."
 LOGIN_LIMIT = "Too many sign-in attempts. Wait a minute and try again."
 BAD_PASSWORD = "That email or password is not correct."
-BAD_BREAK_GLASS = "That password is not correct."
 NOT_CONFIGURED = "Sign-in is not set up on the server yet. Ask the administrator to set ADMIN_OWNER_EMAILS."
 RESET_SENT = "If that account exists, a set-password link is on its way. Check Spam if you do not see it."
 SET_PASSWORD_BAD = "This set-password link is not valid. Request a new one from Forgot password."
+SET_PASSWORD_EXPIRED = "This set-password link has expired. Request a new one from Forgot password."
+SET_PASSWORD_USED = "This set-password link has already been used. Request a new one from Forgot password."
 LOADING = "Winner history is still loading. Try again in a moment."
 UNAVAILABLE = "Winner history is unavailable right now. Try again shortly."
 ADMIN_ONLY = "This page is for administrators."
@@ -139,7 +140,7 @@ STATIC_MAX_AGE = 365 * 24 * 60 * 60
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-    if not configured_password() and not owner_emails():
+    if not owner_emails() and not configured_viewer_password():
         logger.error("admin sign-in is not configured; history pages stay locked (fail closed)")
     if os.environ.get("SKIP_STARTUP_REFRESH") != "1":
         store.start()
@@ -241,8 +242,6 @@ def _admin_account(request: Request) -> dict[str, str] | None:
             account = None
         else:
             account = {**account, "role": live.get("role") or account.get("role")}
-    elif break_glass_enabled() and session_role(request.cookies.get(SESSION_COOKIE)) == "admin":
-        account = {"email": "break-glass", "role": "owner", "break_glass": "1", "password_version": "0"}
     else:
         account = None
     request.state.admin_account = account or {}
@@ -256,13 +255,10 @@ def _request_role(request: Request) -> str | None:
     if _admin_account(request):
         request.state.role = "admin"
         return "admin"
-    if configured_password():
-        role = session_role(request.cookies.get(SESSION_COOKIE))
-        if role == "admin" and not break_glass_enabled():
-            role = None
-        if role:
-            request.state.role = role
-            return role
+    role = session_role(request.cookies.get(SESSION_COOKIE))
+    if role == "viewer":
+        request.state.role = role
+        return role
     request.state.role = ""
     return None
 
@@ -419,7 +415,7 @@ async def require_sign_in(request: Request, call_next):
         return _finish(request, response)
     if designer and _wants_html_page(request):
         return _finish(request, RedirectResponse("/id", status_code=303))
-    if not configured_password() and not owner_emails():
+    if not owner_emails() and not configured_viewer_password():
         if _wants_html_page(request):
             return _finish(request, RedirectResponse("/login", status_code=303))
         return _finish(request, JSONResponse({"detail": "Sign-in is not configured"}, status_code=503))
@@ -515,9 +511,6 @@ def _is_homeowner_only(number: str) -> bool:
 
 
 def _login_role(password: str) -> str | None:
-    admin_password = configured_password()
-    if passwords_match(password, admin_password):
-        return "admin"
     viewer_password = configured_viewer_password()
     if viewer_password and passwords_match(password, viewer_password):
         return "viewer"
@@ -547,13 +540,12 @@ def _login_page(request: Request, *, status_code: int = 200, error: str = "", no
         title="Sign in \u00b7 Lucky Draw History",
         error=error,
         notice=notice,
-        break_glass=break_glass_enabled(),
         next=_safe_next(next) if next else "",
     )
 
 
 def _sign_in_ready() -> bool:
-    return break_glass_enabled() or bool(owner_emails()) or bool(configured_password())
+    return bool(owner_emails()) or bool(configured_viewer_password())
 
 
 def _send_set_password_email(email: str, token: str) -> None:
@@ -629,10 +621,8 @@ def login(
         if not login_limiter.allow(client_ip(request)):
             log_activity(actor_type="admin", action="admin_login", result="blocked", request=request, detail="rate limited")
             return _login_page(request, status_code=429, error=LOGIN_LIMIT, next=next)
-        if not configured_password():
-            if not owner_emails():
-                return _login_page(request, status_code=503, error=NOT_CONFIGURED, next=next)
-            return _login_page(request, status_code=401, error=BAD_PASSWORD, next=next)
+        if not _sign_in_ready():
+            return _login_page(request, status_code=503, error=NOT_CONFIGURED, next=next)
         role = _login_role(password)
         if role == "viewer":
             destination = _safe_next(next)
@@ -643,18 +633,8 @@ def login(
             request.state.role = role
             log_admin_action("viewer_login", "viewer")
             return response
-        if role == "admin" and break_glass_enabled():
-            destination = _safe_next(next)
-            response = RedirectResponse(destination, status_code=303)
-            _set_cookie(response, request, SESSION_COOKIE, issue_session_token(role))
-            request.state.role = role
-            log_admin_action("break_glass_login", "owner")
-            log_activity(actor_type="admin", actor_email="break-glass", action="admin_login", result="ok", request=request, detail="break-glass")
-            return response
-        if not _sign_in_ready():
-            return _login_page(request, status_code=503, error=NOT_CONFIGURED, next=next)
-        log_activity(actor_type="admin", action="admin_login", result="failed", request=request, detail="break-glass rejected")
-        return _login_page(request, status_code=401, error=BAD_BREAK_GLASS if break_glass_enabled() else BAD_PASSWORD, next=next)
+        log_activity(actor_type="admin", action="admin_login", result="failed", request=request, detail="password-only rejected")
+        return _login_page(request, status_code=401, error=BAD_PASSWORD, next=next)
     email_n = normalize_email(email)
     if not login_limiter.allow(client_ip(request)) or not otp_email_limiter.allow(email_n or "blank"):
         log_activity(actor_type="admin", actor_email=email_n, action="admin_login", result="blocked", request=request, detail="rate limited")
@@ -717,10 +697,17 @@ def forgot_password(request: Request, email: str = Form(""), csrf_token: str = F
 
 @app.get("/login/set-password", response_class=HTMLResponse)
 def set_password_form(request: Request, token: str = ""):
+    problem = reset_token_problem(token)
     payload = read_reset_token(token)
     live = active_admin(payload["email"]) if payload else None
-    if payload is None or live is None or live.get("reset_nonce") != payload.get("nonce"):
-        return _render(request, "admin_set_password.html", title="Set password", error=SET_PASSWORD_BAD, token="")
+    if problem or payload is None or live is None or live.get("reset_nonce") != payload.get("nonce"):
+        if problem == "expired":
+            error = SET_PASSWORD_EXPIRED
+        elif payload and live is not None and live.get("reset_nonce") != payload.get("nonce"):
+            error = SET_PASSWORD_USED
+        else:
+            error = SET_PASSWORD_BAD
+        return _render(request, "admin_set_password.html", title="Set password", error=error, token="")
     return _render(request, "admin_set_password.html", title="Set password", error="", token=token)
 
 
@@ -735,18 +722,25 @@ def set_password_submit(
     rejected = _csrf_token_rejected(request, csrf_token)
     if rejected is not None:
         return rejected
+    token_problem = reset_token_problem(token)
     payload = read_reset_token(token)
     live = active_admin(payload["email"]) if payload else None
-    if payload is None or live is None or live.get("reset_nonce") != payload.get("nonce"):
+    if token_problem or payload is None or live is None or live.get("reset_nonce") != payload.get("nonce"):
         log_activity(actor_type="admin", actor_email=(payload or {}).get("email", ""), action="password_set", result="failed", request=request)
-        return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=SET_PASSWORD_BAD, token="")
+        if token_problem == "expired":
+            error = SET_PASSWORD_EXPIRED
+        elif payload and live is not None and live.get("reset_nonce") != payload.get("nonce"):
+            error = SET_PASSWORD_USED
+        else:
+            error = SET_PASSWORD_BAD
+        return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=error, token="")
     problem = password_problem(password, confirm)
     if problem:
         return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=problem, token=token)
     try:
         updated = set_password(live["email"], password)
     except ValueError as exc:
-        return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=str(exc), token="")
+        return _render(request, "admin_set_password.html", status_code=400, title="Set password", error=str(exc), token=token)
     log_activity(actor_type="admin", actor_email=live["email"], action="password_set", target=live["email"], result="ok", request=request)
     return _admin_login_success(request, updated, "/admin")
 
@@ -865,7 +859,7 @@ def admin(request: Request, q: str = "", event: str = "", status: str = "", page
         page_query=_admin_page_query(q, event, wanted, 0),
         refreshing=store.refreshing,
         can_edit_status=True,
-        status_choices=[(key, STATUS_LABELS[key]) for key in WIN_STATUSES],
+        status_choices=[(key, STATUS_CHOICE_LABELS[key]) for key in WIN_STATUSES],
         status_legend=[(key, STATUS_LABELS[key]) for key in WIN_STATUSES],
     )
 
@@ -941,7 +935,7 @@ def admin_status(
         target=win_id,
         result="ok",
         request=request,
-        detail=f"{old_label} -> {status_label(new)}",
+        detail=f"{STATUS_CHOICE_LABELS.get(current.get('status', ''), old_label)} -> {STATUS_CHOICE_LABELS.get(new, status_label(new))}",
     )
     if wants_json:
         return JSONResponse(
@@ -1194,8 +1188,6 @@ def admin_account_page(request: Request):
     if blocked is not None:
         return blocked
     account = _admin_account(request) or {}
-    if account.get("break_glass") == "1":
-        return _render(request, "message.html", title="Account", heading="Break-glass session", message="This session used the break-glass password. Sign in with an admin account to change a password.")
     return _render(
         request,
         "admin_account.html",

@@ -8,7 +8,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from app.activity import log_activity
 from app.claim_storage import proof_store
 from app.claim_terms import load_terms
-from app.claim_token import claims_available, verify_claim_token
+from app.claim_token import claims_available, normalize_claim_key, verify_claim_token
+
+
+def normalize_draft_code(value: str | None) -> str:
+    return normalize_claim_key(value or "")
 from app.claims import (
     DRAFT_COOKIE,
     DRAFT_MAX_AGE,
@@ -26,7 +30,9 @@ from app.claims import (
     submit_claim,
 )
 from app.claim_sheet import claim_by_id, find_entry_by_code
-from app.id_routes import current_designer, designer_owns
+from app.claims import history_row, resolve_claim_key
+from app.claim_token import is_win_id
+from app.id_routes import current_designer, designer_owns, designer_owns_row
 from app.ratelimit import claim_ip_limiter, claim_token_limiter, client_ip
 
 router = APIRouter()
@@ -69,17 +75,39 @@ def _claim_access(request: Request, token: str):
     designer = current_designer(request)
     if not designer:
         return None, RedirectResponse("/id/login?next=/claim/" + token, status_code=303)
-    code = _token_code(token)
-    if not code:
+    payload = _token_code(token)
+    if not payload:
         if not claims_available():
             return None, _unavailable(request)
         return None, _unavailable(request, INVALID, 404)
     try:
-        entry = find_entry_by_code(code)
+        code = resolve_claim_key(payload)
     except Exception:
-        entry = None
-    if entry is None or not designer_owns(entry, designer):
-        return None, _unavailable(request, INVALID, 404)
+        code = payload
+    owned = False
+    try:
+        if is_win_id(code):
+            row = history_row(code)
+            owned = bool(row) and designer_owns_row(row, designer)
+        else:
+            entry = find_entry_by_code(code)
+            owned = bool(entry) and designer_owns(entry, designer)
+            if not owned:
+                row = history_row(payload) if is_win_id(payload) else None
+                owned = bool(row) and designer_owns_row(row, designer)
+    except Exception:
+        owned = False
+    if not owned:
+        # Submitted claims can still be opened from the stored claim row.
+        try:
+            from app.claim_sheet import claim_by_code
+            from app.phones import phone_tokens
+
+            existing = claim_by_code(code)
+        except Exception:
+            existing = None
+        if not existing or designer.get("phone") not in phone_tokens(existing.get("designer_phone", "")):
+            return None, _unavailable(request, INVALID, 404)
     return code, None
 
 
@@ -91,7 +119,7 @@ def _limited(request: Request, token: str) -> bool:
 
 def _draft_for(request: Request, code: str) -> dict | None:
     draft = read_draft(request.cookies.get(DRAFT_COOKIE))
-    if not draft or draft.get("code") != code:
+    if not draft or normalize_draft_code(draft.get("code")) != normalize_draft_code(code):
         return None
     return draft
 

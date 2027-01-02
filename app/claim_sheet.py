@@ -379,6 +379,17 @@ def find_designer(email: str, phone: str) -> dict[str, str] | None:
     return match
 
 
+def find_entry_by_id(entry_id: str) -> dict[str, str] | None:
+    wanted = (entry_id or "").strip()
+    if not wanted:
+        return None
+    match: dict[str, str] | None = None
+    for entry in list_entries():
+        if (entry.get("id") or "").strip() == wanted:
+            match = entry
+    return match
+
+
 def find_entry_by_code(code: str) -> dict[str, str] | None:
     backend = claim_backend()
     grid = _cached_grid("entries", backend.entries_grid)
@@ -429,17 +440,23 @@ def list_claims() -> list[dict[str, str]]:
     return rows
 
 
+def _claim_key(value: str) -> str:
+    from app.claim_token import normalize_claim_key
+
+    return normalize_claim_key(value)
+
+
 def claims_by_code() -> dict[str, dict[str, str]]:
     found: dict[str, dict[str, str]] = {}
     for item in list_claims():
-        key = "".join(item.get("spin_code", "").split()).upper()
+        key = _claim_key(item.get("spin_code", ""))
         if key:
             found[key] = item
     return found
 
 
 def claim_by_code(code: str) -> dict[str, str] | None:
-    wanted = "".join((code or "").split()).upper()
+    wanted = _claim_key(code)
     return claims_by_code().get(wanted)
 
 
@@ -457,7 +474,7 @@ def save_claim(record: dict[str, str]) -> None:
     updated: list[dict[str, str]] = []
     for item in rows:
         same_id = item.get("claim_id") and item.get("claim_id") == record.get("claim_id")
-        same_code = "".join(item.get("spin_code", "").split()).upper() == "".join(record.get("spin_code", "").split()).upper()
+        same_code = _claim_key(item.get("spin_code", "")) == _claim_key(record.get("spin_code", ""))
         if same_id or same_code:
             updated.append({key: record.get(key, "") for key in CLAIM_COLUMNS})
             replaced = True

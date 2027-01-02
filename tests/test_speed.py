@@ -76,7 +76,7 @@ def _sheet():
 
 def _ready(monkeypatch):
     monkeypatch.setenv("ADMIN_OWNER_EMAILS", OWNER)
-    monkeypatch.setenv("ADMIN_PASSWORD_LOGIN", "0")
+    monkeypatch.delenv("ADMIN_PASSWORD_LOGIN", raising=False)
     backend = _sheet()
     set_password(OWNER, OWNER_PASSWORD)
     backend.calls.clear()
@@ -235,7 +235,7 @@ def test_admin_table_pagination_preserves_filters(client):
             }
         )
     store.set_rows(rows)
-    client.post("/admin/login", data={"password": "test-admin-password"}, follow_redirects=False)
+    client.post("/admin/login", data={"email": "owner@example.test", "password": "test-admin-password"}, follow_redirects=False)
     first = client.get("/admin")
     assert first.status_code == 200
     assert "Pat 000" in first.text
@@ -280,7 +280,7 @@ def test_snapshot_refresh_does_not_block_admin_page(client, monkeypatch):
         return list(ROWS)
 
     monkeypatch.setattr("app.store.load_all", slow)
-    client.post("/admin/login", data={"password": "test-admin-password"})
+    client.post("/admin/login", data={"email": "owner@example.test", "password": "test-admin-password"})
     store.refresh_in_background()
     page = client.get("/admin")
     assert page.status_code == 200

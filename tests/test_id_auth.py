@@ -104,7 +104,7 @@ def test_wrong_designer_cannot_open_another_claim(client, monkeypatch, tmp_path)
 
 def test_admin_accounts_are_open_to_any_admin(client, monkeypatch):
     monkeypatch.setenv("ADMIN_OWNER_EMAILS", "fujia@idlah.sg")
-    monkeypatch.setenv("ADMIN_PASSWORD_LOGIN", "0")
+    monkeypatch.delenv("ADMIN_PASSWORD_LOGIN", raising=False)
     _sheet(_entry())
     set_mail_sender(lambda _message: None)
     add_admin(email="eden@idlah.sg", name="Eden", role="admin", created_by="fujia@idlah.sg")

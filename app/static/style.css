@@ -46,13 +46,16 @@
   --glass: rgba(250, 249, 255, 0.94);
   --tap: 44px;
   --content: 1200px;
+  --nav-bottom-offset: 12px;
+  --nav-bottom-bar: 60px;
+  --nav-bottom-clearance: 88px;
   color-scheme: light;
 }
 
 * { box-sizing: border-box; }
 
 html, body { margin: 0; padding: 0; max-width: 100%; }
-html { overflow-x: clip; }
+html { overflow-x: clip; scroll-padding-bottom: 88px; scroll-padding-top: 88px; }
 
 body {
   min-height: 100vh;
@@ -203,12 +206,15 @@ main.shell {
   color: var(--idlah-white);
 }
 
-.has-app-nav {
-  padding-bottom: 112px;
-}
-
-.has-app-nav .site-footer {
-  margin-bottom: 8px;
+button,
+.button-link,
+.claim-link,
+.claim-status-link,
+.stack button {
+  position: relative;
+  z-index: 2;
+  scroll-margin-bottom: 24px;
+  scroll-margin-top: 88px;
 }
 
 .nav-bottom {
@@ -220,6 +226,40 @@ main.shell {
   border-radius: 22px;
   padding: 8px;
   box-shadow: var(--shadow);
+}
+
+@media (max-width: 767px) {
+  .nav-bottom {
+    bottom: 12px;
+    bottom: calc(12px + constant(safe-area-inset-bottom));
+    bottom: calc(var(--nav-bottom-offset) + env(safe-area-inset-bottom, 0px));
+  }
+  .has-app-nav {
+    padding-bottom: 88px;
+    padding-bottom: calc(80px + constant(safe-area-inset-bottom));
+    padding-bottom: calc(var(--nav-bottom-clearance) + env(safe-area-inset-bottom, 0px));
+  }
+  .has-app-nav main {
+    padding-bottom: 20px;
+  }
+  .has-app-nav .site-footer {
+    margin-bottom: 12px;
+  }
+  html {
+    scroll-padding-bottom: 88px;
+    scroll-padding-bottom: calc(80px + constant(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(var(--nav-bottom-clearance) + env(safe-area-inset-bottom, 0px));
+  }
+  button,
+  .button-link,
+  .claim-link,
+  .claim-status-link,
+  .stack button,
+  .stack .button-link {
+    scroll-margin-bottom: 88px;
+    scroll-margin-bottom: calc(80px + constant(safe-area-inset-bottom));
+    scroll-margin-bottom: calc(var(--nav-bottom-clearance) + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .nav-bottom ul {
@@ -624,17 +664,68 @@ table a,
   color: var(--idlah-purple);
 }
 
-.claim-link {
+.claim-link,
+.claim-status-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: var(--tap);
+  min-width: var(--tap);
   padding: 8px 16px;
   border-radius: var(--idlah-radius-pill);
   background: var(--idlah-orange);
   color: var(--idlah-white) !important;
   font-weight: 600;
   text-decoration: none;
+}
+
+a.claim-status-link,
+a.claim-status-link.status-pill,
+a.claim-status-link.status-badge,
+a.claim-status-link.status-unclaimed,
+a.status-pill.status-badge.claim-status-link.status-unclaimed {
+  background: var(--idlah-orange);
+  background-color: var(--idlah-orange);
+  color: var(--idlah-white) !important;
+  border-color: var(--idlah-orange);
+  white-space: nowrap;
+}
+
+.password-rules {
+  margin: 0 0 14px;
+  padding-left: 1.2rem;
+  color: var(--idlah-purple-deep);
+}
+
+.status-row-claimed,
+.status-row-claimed td {
+  background-color: #d7eadc;
+  color: #0f3d24;
+}
+
+.status-row-submitted,
+.status-row-submitted td {
+  background-color: #f4d6d6;
+  color: #6d1c1c;
+}
+
+.status-row-in_progress,
+.status-row-in_progress td {
+  background-color: #f6e7a8;
+  color: #5a4308;
+}
+
+.status-row-void,
+.status-row-void td {
+  background-color: #e4e1dc;
+  color: #3d3a36;
+}
+
+.status-row-claimed a:not(.claim-link):not(.claim-status-link):not(.button-link),
+.status-row-submitted a:not(.claim-link):not(.claim-status-link):not(.button-link),
+.status-row-in_progress a:not(.claim-link):not(.claim-status-link):not(.button-link),
+.status-row-void a:not(.claim-link):not(.claim-status-link):not(.button-link) {
+  color: inherit;
 }
 
 .claim-actions { margin-top: 16px; }
@@ -766,6 +857,10 @@ a:focus-visible {
     background: var(--idlah-white);
     box-shadow: var(--shadow);
   }
+  table tr.status-row-claimed { background: #d7eadc; color: #0f3d24; }
+  table tr.status-row-submitted { background: #f4d6d6; color: #6d1c1c; }
+  table tr.status-row-in_progress { background: #f6e7a8; color: #5a4308; }
+  table tr.status-row-void { background: #e4e1dc; color: #3d3a36; }
   table td {
     display: flex;
     justify-content: space-between;
@@ -788,6 +883,7 @@ a:focus-visible {
   table td[data-label="Claim"] {
     flex-wrap: wrap;
     align-items: center;
+    gap: 8px;
   }
   .table-wrap.is-swipe table tbody {
     display: flex;
@@ -866,6 +962,26 @@ a:focus-visible {
     border-radius: 0;
     padding: 0;
   }
+  table tr.status-row-claimed,
+  table tr.status-row-claimed td {
+    background-color: #d7eadc;
+    color: #0f3d24;
+  }
+  table tr.status-row-submitted,
+  table tr.status-row-submitted td {
+    background-color: #f4d6d6;
+    color: #6d1c1c;
+  }
+  table tr.status-row-in_progress,
+  table tr.status-row-in_progress td {
+    background-color: #f6e7a8;
+    color: #5a4308;
+  }
+  table tr.status-row-void,
+  table tr.status-row-void td {
+    background-color: #e4e1dc;
+    color: #3d3a36;
+  }
   table tr.row-card::after,
   table tr.lift-card::after { display: none; }
   .shell { width: min(var(--content), calc(100% - 48px)); }
@@ -919,6 +1035,45 @@ a:focus-visible {
   .nav-desktop a:active {
     transform: scale(0.98);
     filter: brightness(0.94);
+  }
+}
+
+body.is-auth .hero {
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+body.is-auth .hero-copy h1,
+body.is-auth .hero h1 {
+  font-size: clamp(1.55rem, 1.2rem + 2vw, 2.4rem);
+}
+
+body.is-auth .hero-visual {
+  min-height: 0;
+}
+
+body.is-auth .hero-visual img {
+  width: min(132px, 42%);
+}
+
+body.is-auth .panel,
+body.is-auth .auth-card {
+  overflow: visible;
+}
+
+@media (max-width: 767px) {
+  body.is-auth .hero-visual,
+  body.has-app-nav .hero-visual {
+    display: none;
+  }
+  body.is-auth .site-header .header-bar,
+  body.has-app-nav .site-header .header-bar {
+    min-height: 56px;
+    padding: 6px 0;
+  }
+  body.has-app-nav .hero-copy h1,
+  body.has-app-nav .hero h1 {
+    font-size: clamp(1.55rem, 1.2rem + 2vw, 2.2rem);
   }
 }
 

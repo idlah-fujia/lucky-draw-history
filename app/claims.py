@@ -20,12 +20,20 @@ from app.claim_sheet import (
     claims_configured,
     event_meta_for,
     find_entry_by_code,
+    find_entry_by_id,
     list_claims,
     save_claim,
 )
 from app.claim_storage import proof_store
 from app.claim_terms import load_terms
-from app.claim_token import claim_base_url, claim_secret, claims_available, normalize_spin_code
+from app.claim_token import (
+    claim_base_url,
+    claim_secret,
+    claims_available,
+    is_win_id,
+    normalize_claim_key,
+    normalize_spin_code,
+)
 from app.claim_upload import UploadError, validate_uploads
 from app.refresh import canon_firm, clean_str
 from app.spin import is_fake_test_number, is_test_event, spin_event_label, _completed_spin
@@ -120,7 +128,7 @@ def read_draft(token: str | None) -> dict[str, Any] | None:
 
 def new_draft(spin_code: str) -> dict[str, Any]:
     return {
-        "code": normalize_spin_code(spin_code),
+        "code": normalize_claim_key(spin_code),
         "started": True,
         "address": "",
         "proofs": [],
@@ -164,36 +172,94 @@ def entry_is_claimable(entry: dict[str, str] | None) -> bool:
     return _completed_spin(entry)
 
 
+def history_row(win_id: str) -> dict[str, str] | None:
+    from app.store import store
+
+    wanted = normalize_claim_key(win_id)
+    rows, _updated, _err, _loaded = store.snapshot()
+    for row in rows:
+        if normalize_claim_key(row.get("win_id", "")) == wanted:
+            return row
+    return None
+
+
+def public_history_win(row: dict[str, str], *, claim_key: str) -> dict[str, str]:
+    return {
+        "event": clean_str(row.get("event")),
+        "homeowner_name": clean_str(row.get("homeowner") or row.get("homeowner_name")),
+        "designer_name": clean_str(row.get("designer_name")),
+        "id_company": clean_str(row.get("id_firm")),
+        "prize_label": clean_str(row.get("item_won") or row.get("prize")),
+        "designer_email": "",
+        "spin_code": normalize_claim_key(claim_key),
+        "win_id": clean_str(row.get("win_id")),
+        "designer_phone": clean_str(row.get("id_number")),
+    }
+
+
+def resolve_claim_key(payload: str) -> str:
+    """Map a token payload to the Claims-tab key used for this win."""
+    key = normalize_claim_key(payload)
+    if not is_win_id(key):
+        return normalize_spin_code(key)
+    if key.startswith("spin:"):
+        entry = find_entry_by_id(key.split(":", 1)[1])
+        code = normalize_spin_code((entry or {}).get("code", ""))
+        if code:
+            return code
+    return key
+
+
+def _history_claimable(row: dict[str, str] | None) -> bool:
+    if not row:
+        return False
+    from app.phones import phone_tokens
+    from app.spin import is_fake_test_number
+
+    if any(is_fake_test_number(phone) for phone in phone_tokens(row.get("id_number", ""))):
+        return False
+    if any(is_fake_test_number(phone) for phone in phone_tokens(row.get("homeowner_number", ""))):
+        return False
+    return True
+
+
 def load_claimable(spin_code: str) -> tuple[dict[str, str], dict[str, str] | None]:
     if not claims_available():
         raise ClaimError("Prize claims are not available yet.", 503)
     if not claims_configured():
         raise ClaimError("Prize claims are not available yet.", 503)
+    claim_key = resolve_claim_key(spin_code)
     try:
-        entry = find_entry_by_code(spin_code)
-        existing = claim_by_code(spin_code)
+        existing = claim_by_code(claim_key)
+        entry = None if is_win_id(claim_key) else find_entry_by_code(claim_key)
+        row = history_row(claim_key) if is_win_id(claim_key) else None
+        if row is None and entry is not None:
+            row = history_row(f"spin:{entry.get('id') or ''}")
     except ClaimSheetError as exc:
         raise ClaimError("Prize claims are not available yet.", 503) from exc
     except Exception as exc:
         logger.warning("claim lookup failed (%s)", exc.__class__.__name__)
         raise ClaimError("Prize claims are unavailable right now. Try again shortly.", 503) from exc
     if existing and existing.get("status") != STATUS_REOPENED:
-        if not entry_is_claimable(entry) and entry is None:
-            # Status can still be shown for a submitted claim even if the spin row later changes.
-            return public_win({"code": spin_code, **existing}), existing
-        win = public_win(entry) if entry else {
-            "event": existing.get("event", ""),
-            "homeowner_name": existing.get("homeowner_name", ""),
-            "designer_name": existing.get("designer_name", ""),
-            "id_company": existing.get("id_company", ""),
-            "prize_label": existing.get("prize_label", ""),
-            "designer_email": "",
-            "spin_code": normalize_spin_code(spin_code),
-        }
+        if entry is not None:
+            return public_win(entry), existing
+        if row is not None:
+            return public_history_win(row, claim_key=claim_key), existing
+        return public_win({"code": claim_key, **existing}), existing
+    if entry is not None:
+        if not entry_is_claimable(entry):
+            raise ClaimError("This claim link is not valid for a prize claim.", 404)
+        win = public_win(entry)
+        win["win_id"] = f"spin:{entry.get('id') or ''}"
+        win["designer_phone"] = clean_str(entry.get("designer_phone"))
         return win, existing
-    if not entry_is_claimable(entry):
-        raise ClaimError("This claim link is not valid for a prize claim.", 404)
-    return public_win(entry or {}), existing
+    if row is not None and _history_claimable(row):
+        from app.win_status import STATUS_VOID, resolve_status
+
+        if resolve_status(row.get("win_id", "")) == STATUS_VOID:
+            raise ClaimError("This claim link is not valid for a prize claim.", 404)
+        return public_history_win(row, claim_key=claim_key), existing
+    raise ClaimError("This claim link is not valid for a prize claim.", 404)
 
 
 def effective_status(claim: dict[str, str], *, persist: bool = True) -> dict[str, str]:
@@ -279,11 +345,13 @@ def submit_claim(
 ) -> dict[str, str]:
     if not declaration or not terms:
         raise ClaimError("Tick the declaration and the terms before submitting.")
-    win, existing = load_claimable(spin_code)
+    claim_key = resolve_claim_key(spin_code)
+    win, existing = load_claimable(claim_key)
     if existing and existing.get("status") != STATUS_REOPENED:
         raise ClaimError("This prize has already been claimed.", 409)
-    entry = find_entry_by_code(spin_code)
-    if entry is None:
+    entry = None if is_win_id(claim_key) else find_entry_by_code(claim_key)
+    row = history_row(claim_key) if is_win_id(claim_key) else None
+    if entry is None and row is None and not win:
         raise ClaimError("This claim link is not valid for a prize claim.", 404)
     address = clean_address(str(draft.get("address") or ""))
     proofs = draft.get("proofs") or []
@@ -293,7 +361,7 @@ def submit_claim(
     now = stamp()
     record = {
         "claim_id": (existing or {}).get("claim_id") or ("clm_" + secrets.token_hex(6)),
-        "spin_code": normalize_spin_code(spin_code),
+        "spin_code": normalize_claim_key(claim_key),
         "event": win["event"],
         "designer_name": win["designer_name"],
         "designer_phone": "",
@@ -314,8 +382,10 @@ def submit_claim(
         "updated_at": now,
     }
     try:
-        entry = find_entry_by_code(spin_code) or {}
-        record["designer_phone"] = clean_str(entry.get("designer_phone"))
+        if entry is not None:
+            record["designer_phone"] = clean_str(entry.get("designer_phone"))
+        else:
+            record["designer_phone"] = clean_str((row or {}).get("id_number") or win.get("designer_phone", ""))
         save_claim(record)
     except Exception as exc:
         logger.warning("claim write failed (%s)", exc.__class__.__name__)
