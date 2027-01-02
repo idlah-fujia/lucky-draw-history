@@ -71,6 +71,7 @@
     </form>
     {% if rows %}
       <p id="status-live" class="status-live" aria-live="polite"></p>
+      <p id="note-live" class="status-live" aria-live="polite"></p>
       {% include "table.html" %}
       <div class="pager">
         {% if page > 1 %}
@@ -82,6 +83,7 @@
         {% endif %}
       </div>
       <script src="/static/status-edit.js?v={{ static_version }}"></script>
+      <script src="/static/note-edit.js?v={{ static_version }}"></script>
     {% else %}
       <p class="callout">No rows match this search.</p>
     {% endif %}

@@ -249,17 +249,13 @@ class GoogleClaimBackend(ClaimBackend):
 
     def status_grid(self) -> list[list[str]]:
         grid = self._read_writable("Status", "Status!A1:Z")
-        from app.win_status import STATUS_COLUMNS
+        from app.win_status import STATUS_COLUMNS, align_status_grid
 
         if not grid:
             sheets.ensure_tab("Status")
             sheets.put_tab_values("Status", [STATUS_COLUMNS])
             return [STATUS_COLUMNS]
-        header = [str(cell).strip().lower() for cell in grid[0]]
-        if header != STATUS_COLUMNS:
-            sheets.put_tab_values("Status", [STATUS_COLUMNS] + grid[1:])
-            return [STATUS_COLUMNS] + grid[1:]
-        return grid
+        return align_status_grid(grid)
 
     def write_status(self, grid: list[list[str]]) -> None:
         sheets.ensure_tab("Status")

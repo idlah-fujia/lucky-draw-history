@@ -20,7 +20,7 @@ from app.claim_sheet import CLAIM_COLUMNS, MemoryClaimBackend, set_claim_backend
 from app.claim_token import issue_claim_token
 from app.main import app
 from app.store import store
-from app.win_status import upsert_status
+from app.win_status import upsert_status, upsert_win_note
 from tests.test_spin import ENTRY_HEADER, EVENT_HEADER, HO_A, ID_A, _entry, _events
 
 ROWS = [
@@ -136,6 +136,24 @@ def seed() -> str:
     upsert_status(win_id="spin:e1", status="submitted", source="admin", updated_by="owner@example.test")
     upsert_status(win_id="pre:p2", status="void", source="admin", updated_by="owner@example.test")
     upsert_status(win_id="spin:e2", status="in_progress", source="admin", updated_by="owner@example.test")
+    upsert_win_note(
+        win_id="pre:p1",
+        kind="designer_note",
+        note="Please bring the signed delivery form\nto the collection desk.",
+        updated_by="owner@example.test",
+    )
+    upsert_win_note(
+        win_id="pre:p1",
+        kind="admin_note",
+        note="Internal: hold prize until Friday.",
+        updated_by="owner@example.test",
+    )
+    upsert_win_note(
+        win_id="spin:e1",
+        kind="designer_note",
+        note="Homeowner asked for a Saturday slot.",
+        updated_by="robin@example.test",
+    )
     log_activity(actor_type="admin", actor_email="owner@example.test", action="admin_login", result="ok", detail="demo")
     log_activity(actor_type="designer", actor_email="robin@example.test", action="claim_submit", target="CLM-1001", result="ok")
     log_activity(actor_type="system", action="refresh", result="ok", detail="demo seed")

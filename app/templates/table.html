@@ -7,6 +7,9 @@
         {% for key, label in fields %}
         <th scope="col">{{ label }}</th>
         {% endfor %}
+        {% if show_win_notes %}
+        <th scope="col">Notes</th>
+        {% endif %}
       </tr>
     </thead>
     <tbody>
@@ -42,6 +45,12 @@
           {% endif %}
         </td>
         {% endfor %}
+        {% if show_win_notes %}
+        <td data-label="Notes" class="win-notes-cell">
+          {% set note_index = loop.index %}
+          {% include "win_notes.html" %}
+        </td>
+        {% endif %}
       </tr>
       {% endfor %}
     </tbody>

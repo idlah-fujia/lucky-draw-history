@@ -1,0 +1,44 @@
+<div class="win-notes">
+  <form method="post" action="/admin/note" class="note-edit note-edit-designer">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="win_id" value="{{ row.win_id }}">
+    <input type="hidden" name="kind" value="designer_note">
+    <input type="hidden" name="q" value="{{ query|default('') }}">
+    <input type="hidden" name="event" value="{{ event|default('') }}">
+    <input type="hidden" name="status_filter" value="{{ status|default('') }}">
+    <label for="designer-note-{{ note_index }}">Note for designer</label>
+    <textarea id="designer-note-{{ note_index }}" name="note" maxlength="500" rows="3" placeholder="Visible to this designer">{{ row.designer_note or "" }}</textarea>
+    <p class="note-meta">
+      {% if row.designer_note_updated_by or row.designer_note_updated_label %}
+        Last updated by {{ row.designer_note_updated_by or "admin" }}{% if row.designer_note_updated_label %} at {{ row.designer_note_updated_label }}{% endif %}
+      {% else %}
+        No designer note yet.
+      {% endif %}
+    </p>
+    <div class="note-actions">
+      <button type="submit" class="secondary">Save designer note</button>
+      <span class="note-save-msg" role="status"></span>
+    </div>
+  </form>
+  <form method="post" action="/admin/note" class="note-edit note-edit-admin">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="win_id" value="{{ row.win_id }}">
+    <input type="hidden" name="kind" value="admin_note">
+    <input type="hidden" name="q" value="{{ query|default('') }}">
+    <input type="hidden" name="event" value="{{ event|default('') }}">
+    <input type="hidden" name="status_filter" value="{{ status|default('') }}">
+    <label for="admin-note-{{ note_index }}">Admin note <span class="note-internal">Internal, admins only</span></label>
+    <textarea id="admin-note-{{ note_index }}" name="note" maxlength="500" rows="3" placeholder="Internal note">{{ row.admin_note or "" }}</textarea>
+    <p class="note-meta">
+      {% if row.admin_note_updated_by or row.admin_note_updated_label %}
+        Last updated by {{ row.admin_note_updated_by or "admin" }}{% if row.admin_note_updated_label %} at {{ row.admin_note_updated_label }}{% endif %}
+      {% else %}
+        No admin note yet.
+      {% endif %}
+    </p>
+    <div class="note-actions">
+      <button type="submit" class="secondary">Save admin note</button>
+      <span class="note-save-msg" role="status"></span>
+    </div>
+  </form>
+</div>

@@ -25,6 +25,7 @@
           <th>Prize</th>
           <th>Spin date</th>
           <th>Status</th>
+          <th>Designer note</th>
         </tr>
       </thead>
       <tbody>
@@ -47,11 +48,35 @@
               {% endif %}
             {% endif %}
           </td>
+          <td data-label="Designer note" class="win-notes-cell">
+            <form method="post" action="/id/note" class="note-edit note-edit-designer">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="win_id" value="{{ row.win_id }}">
+              <input type="hidden" name="kind" value="designer_note">
+              <label for="designer-note-{{ loop.index }}">Designer note</label>
+              <textarea id="designer-note-{{ loop.index }}" name="note" maxlength="500" rows="3" placeholder="Add a note for this win">{{ row.designer_note or "" }}</textarea>
+              <p class="note-meta">
+                {% if row.designer_note_by_label and row.designer_note_updated_label %}
+                  Last updated by {{ row.designer_note_by_label }} at {{ row.designer_note_updated_label }}
+                {% elif row.designer_note %}
+                  Saved note
+                {% else %}
+                  You can add a note for this win.
+                {% endif %}
+              </p>
+              <div class="note-actions">
+                <button type="submit" class="secondary">Save note</button>
+                <span class="note-save-msg" role="status"></span>
+              </div>
+            </form>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  <p id="note-live" class="status-live" aria-live="polite"></p>
+  <script src="/static/note-edit.js?v={{ static_version }}"></script>
   {% else %}
     <div class="hero">
       <div class="hero-copy">
