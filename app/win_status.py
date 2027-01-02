@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime
@@ -76,7 +77,29 @@ STATUS_COLUMNS = [
     "homeowner",
     "prize",
     "homeowner_phone_last4",
+    "designer_note",
+    "designer_note_updated_at",
+    "designer_note_updated_by",
+    "admin_note",
+    "admin_note_updated_at",
+    "admin_note_updated_by",
 ]
+
+NOTE_MAX_CHARS = 500
+NOTE_DESIGNER = "designer_note"
+NOTE_ADMIN = "admin_note"
+NOTE_FIELDS = {
+    NOTE_DESIGNER: ("designer_note", "designer_note_updated_at", "designer_note_updated_by"),
+    NOTE_ADMIN: ("admin_note", "admin_note_updated_at", "admin_note_updated_by"),
+}
+_NOTE_KEEP = {
+    "designer_note",
+    "admin_note",
+    "designer_note_updated_at",
+    "admin_note_updated_at",
+    "designer_note_updated_by",
+    "admin_note_updated_by",
+}
 
 SOURCE_ADMIN = "admin"
 SOURCE_IMPORT = "import"
@@ -132,6 +155,46 @@ def now_sgt_iso() -> str:
     return datetime.now(SGT).isoformat(timespec="seconds")
 
 
+def format_note_when(value: str) -> str:
+    text = clean_str(value)
+    if not text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=SGT)
+    from app.store import format_sgt
+
+    return format_sgt(moment)
+
+
+def normalize_note(value: str, *, enforce_limit: bool = True) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[\u202a\u202c\u200e\u2068\u2069\u2060]", "", text)
+    text = text.replace("\xa0", " ")
+    text = "".join(ch for ch in text if ch in {"\n", "\t"} or ord(ch) >= 32)
+    text = text.strip()
+    if enforce_limit and len(text) > NOTE_MAX_CHARS:
+        raise StatusError("Keep the note to 500 characters or fewer.")
+    return text[:NOTE_MAX_CHARS]
+
+
+def align_status_grid(grid: list[list[str]]) -> list[list[str]]:
+    """Map Status rows onto STATUS_COLUMNS by header name. Extra columns stay at the end."""
+    if not grid:
+        return [list(STATUS_COLUMNS)]
+    header = [clean_str(cell).lower() for cell in grid[0]]
+    if header == STATUS_COLUMNS:
+        return [list(row) for row in grid]
+    aligned = [list(STATUS_COLUMNS)]
+    for raw in grid[1:]:
+        item = {header[i]: (raw[i] if i < len(raw) else "") for i in range(len(header)) if header[i]}
+        aligned.append([item.get(key, "") for key in STATUS_COLUMNS])
+    return aligned
+
+
 def snapshot_from_row(row: dict[str, str]) -> dict[str, str]:
     return {
         "event": clean_str(row.get("event")),
@@ -174,9 +237,24 @@ def _rows_from_grid(grid: list[list[str]]) -> list[dict[str, str]]:
         item = {header[i]: (raw[i] if i < len(raw) else "") for i in range(len(header))}
         win_id = clean_str(item.get("win_id"))
         status = normalize_status(item.get("status", ""))
-        if not win_id or not status:
+        designer_note = normalize_note(item.get("designer_note", ""), enforce_limit=False)
+        admin_note = normalize_note(item.get("admin_note", ""), enforce_limit=False)
+        if not win_id:
             continue
-        rows.append({key: clean_str(item.get(key, "")) for key in STATUS_COLUMNS} | {"win_id": win_id, "status": status})
+        if not status and not designer_note and not admin_note:
+            continue
+        mapped = {}
+        for key in STATUS_COLUMNS:
+            raw_value = item.get(key, "")
+            if key in {"designer_note", "admin_note"}:
+                mapped[key] = normalize_note(raw_value, enforce_limit=False)
+            elif key in _NOTE_KEEP:
+                mapped[key] = clean_str(raw_value)
+            else:
+                mapped[key] = clean_str(raw_value)
+        mapped["win_id"] = win_id
+        mapped["status"] = status
+        rows.append(mapped)
     return rows
 
 
@@ -374,18 +452,31 @@ def upsert_status(
         ):
             raise StatusError("An admin status is already set for that win.")
     snap = snapshot or {}
+    kept_note = clean_str(note)[:180]
+    if existing and not kept_note:
+        kept_note = clean_str(existing.get("note", ""))[:180]
     record = {
         "win_id": win_id,
         "status": wanted,
         "source": source,
         "updated_at": now_sgt_iso(),
         "updated_by": clean_str(updated_by),
-        "note": clean_str(note)[:180],
-        "event": clean_str(snap.get("event")),
-        "firm": clean_str(snap.get("firm")),
-        "homeowner": clean_str(snap.get("homeowner")),
-        "prize": clean_str(snap.get("prize")),
-        "homeowner_phone_last4": phone_last4(snap.get("homeowner_phone_last4") or snap.get("homeowner_number") or ""),
+        "note": kept_note,
+        "event": clean_str(snap.get("event") or (existing or {}).get("event", "")),
+        "firm": clean_str(snap.get("firm") or (existing or {}).get("firm", "")),
+        "homeowner": clean_str(snap.get("homeowner") or (existing or {}).get("homeowner", "")),
+        "prize": clean_str(snap.get("prize") or (existing or {}).get("prize", "")),
+        "homeowner_phone_last4": phone_last4(
+            snap.get("homeowner_phone_last4")
+            or snap.get("homeowner_number")
+            or (existing or {}).get("homeowner_phone_last4", "")
+        ),
+        "designer_note": (existing or {}).get("designer_note", ""),
+        "designer_note_updated_at": (existing or {}).get("designer_note_updated_at", ""),
+        "designer_note_updated_by": (existing or {}).get("designer_note_updated_by", ""),
+        "admin_note": (existing or {}).get("admin_note", ""),
+        "admin_note_updated_at": (existing or {}).get("admin_note_updated_at", ""),
+        "admin_note_updated_by": (existing or {}).get("admin_note_updated_by", ""),
     }
     updated = [row for row in records if row.get("win_id") != win_id]
     updated.append(record)
@@ -400,6 +491,89 @@ def current_stored(win_id: str) -> dict[str, str] | None:
         if row.get("win_id") == wanted:
             return row
     return None
+
+
+def notes_by_win() -> dict[str, dict[str, str]]:
+    found: dict[str, dict[str, str]] = {}
+    for row in list_status_records():
+        win_id = row.get("win_id", "")
+        if win_id:
+            found[win_id] = row
+    return found
+
+
+def attach_notes(rows: list[dict[str, str]], *, include_admin: bool = False) -> list[dict[str, str]]:
+    stored = notes_by_win()
+    attached: list[dict[str, str]] = []
+    for row in rows:
+        item = dict(row)
+        win_id = clean_str(item.get("win_id"))
+        record = stored.get(win_id) or {}
+        item["designer_note"] = record.get("designer_note", "")
+        item["designer_note_updated_at"] = record.get("designer_note_updated_at", "")
+        item["designer_note_updated_by"] = record.get("designer_note_updated_by", "")
+        item["designer_note_updated_label"] = format_note_when(item["designer_note_updated_at"])
+        item.pop("admin_note", None)
+        item.pop("admin_note_updated_at", None)
+        item.pop("admin_note_updated_by", None)
+        item.pop("admin_note_updated_label", None)
+        if include_admin:
+            item["admin_note"] = record.get("admin_note", "")
+            item["admin_note_updated_at"] = record.get("admin_note_updated_at", "")
+            item["admin_note_updated_by"] = record.get("admin_note_updated_by", "")
+            item["admin_note_updated_label"] = format_note_when(item["admin_note_updated_at"])
+        attached.append(item)
+    return attached
+
+
+def upsert_win_note(
+    *,
+    win_id: str,
+    kind: str,
+    note: str,
+    updated_by: str,
+    snapshot: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Save one note field. Status, source, and the other note stay unchanged."""
+    win_id = clean_str(win_id)
+    kind = clean_str(kind)
+    if not win_id:
+        raise StatusError("That win could not be identified.")
+    if kind not in NOTE_FIELDS:
+        raise StatusError("That note could not be saved.")
+    cleaned = normalize_note(note)
+    note_key, at_key, by_key = NOTE_FIELDS[kind]
+    records = list_status_records(force=True)
+    existing = next((row for row in records if row.get("win_id") == win_id), None)
+    snap = snapshot or {}
+    if existing:
+        record = {key: existing.get(key, "") for key in STATUS_COLUMNS}
+    else:
+        record = {key: "" for key in STATUS_COLUMNS}
+        record["win_id"] = win_id
+        record["event"] = clean_str(snap.get("event"))
+        record["firm"] = clean_str(snap.get("firm"))
+        record["homeowner"] = clean_str(snap.get("homeowner"))
+        record["prize"] = clean_str(snap.get("prize"))
+        record["homeowner_phone_last4"] = phone_last4(
+            snap.get("homeowner_phone_last4") or snap.get("homeowner_number") or ""
+        )
+    record[note_key] = cleaned
+    record[at_key] = now_sgt_iso()
+    record[by_key] = clean_str(updated_by)
+    updated = [row for row in records if row.get("win_id") != win_id]
+    updated.append(record)
+    updated.sort(key=lambda row: row.get("win_id", ""))
+    _write_records(updated)
+    return {
+        "win_id": win_id,
+        "kind": kind,
+        "note": cleaned,
+        "updated_at": record[at_key],
+        "updated_by": record[by_key],
+        "updated_label": format_note_when(record[at_key]),
+        "status": record.get("status", ""),
+    }
 
 
 def masked_phone_display(value: str) -> str:

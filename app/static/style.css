@@ -637,6 +637,109 @@ html.js .status-save-fallback {
 
 .status-save-msg.is-error { color: var(--danger); }
 
+.win-notes {
+  display: grid;
+  gap: 12px;
+  min-width: 16rem;
+}
+
+@media (min-width: 1024px) {
+  td.win-notes-cell {
+    min-width: 18.5rem;
+    width: 18.5rem;
+  }
+  .win-notes { min-width: 17rem; }
+  .note-edit textarea { min-height: 72px; }
+}
+
+.note-edit {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--idlah-border);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.note-edit-designer {
+  border-color: #c4b5fd;
+  background: #f5f3ff;
+}
+
+.note-edit-admin {
+  border-color: #fdba74;
+  background: #fff7ed;
+}
+
+.note-edit label {
+  margin: 0;
+}
+
+.note-internal {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #9a3412;
+  color: #fff7ed;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.note-edit textarea {
+  min-height: 84px;
+  background: var(--idlah-white);
+  white-space: pre-wrap;
+}
+
+.note-meta {
+  margin: 0;
+  color: inherit;
+  font-size: 0.82rem;
+  opacity: 0.86;
+}
+
+.note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.note-actions button {
+  min-height: var(--tap);
+}
+
+.note-save-msg {
+  color: var(--idlah-purple-deep);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.note-save-msg.is-error { color: var(--danger); }
+
+.status-row-claimed .note-edit,
+.status-row-submitted .note-edit,
+.status-row-in_progress .note-edit,
+.status-row-void .note-edit {
+  background: rgba(255, 255, 255, 0.55);
+  color: inherit;
+}
+
+.status-row-claimed .note-edit label,
+.status-row-submitted .note-edit label,
+.status-row-in_progress .note-edit label,
+.status-row-void .note-edit label,
+.status-row-claimed .note-meta,
+.status-row-submitted .note-meta,
+.status-row-in_progress .note-meta,
+.status-row-void .note-meta {
+  color: inherit;
+}
+
 .status-live {
   position: absolute;
   width: 1px;
@@ -885,6 +988,17 @@ a:focus-visible {
     align-items: center;
     gap: 8px;
   }
+  table td[data-label="Notes"],
+  table td[data-label="Designer note"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  table td[data-label="Notes"]::before,
+  table td[data-label="Designer note"]::before {
+    flex: none;
+  }
+  .win-notes { min-width: 0; }
   .table-wrap.is-swipe table tbody {
     display: flex;
     gap: 12px;

@@ -51,6 +51,8 @@ from app.ratelimit import (
     claim_token_limiter,
     login_limiter,
     lookup_limiter,
+    note_designer_limiter,
+    note_ip_limiter,
     otp_email_limiter,
     otp_ip_limiter,
     otp_phone_limiter,
@@ -149,6 +151,8 @@ def client():
     otp_ip_limiter.reset()
     otp_email_limiter.reset()
     otp_phone_limiter.reset()
+    note_ip_limiter.reset()
+    note_designer_limiter.reset()
     reset_claim_backend()
     reset_claim_cache()
     reset_admin_cache()

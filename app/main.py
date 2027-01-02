@@ -65,14 +65,18 @@ from app.fields import DISPLAY_FIELDS, FIELDS, STORED_KEYS
 from app.phones import normalize_phone, phone_tokens
 from app.status_import import apply_import, get_preview, preview_csv, preview_import
 from app.win_status import (
+    NOTE_ADMIN,
+    NOTE_DESIGNER,
     STATUS_CHOICE_LABELS,
     STATUS_LABELS,
     WIN_STATUSES,
     StatusError,
+    attach_notes,
     attach_status,
     snapshot_from_row,
     status_label,
     upsert_status,
+    upsert_win_note,
 )
 from app.ratelimit import client_ip, login_limiter, lookup_limiter, otp_email_limiter
 from app.session import (
@@ -179,7 +183,7 @@ async def lifespan(_app: FastAPI):
 def _static_version() -> str:
     digest = hashlib.sha256()
     static_dir = BASE / "static"
-    for name in ("style.css", "favicon.svg", "status-edit.js", "js/ui.js", "js/idle.js"):
+    for name in ("style.css", "favicon.svg", "status-edit.js", "note-edit.js", "js/ui.js", "js/idle.js"):
         path = static_dir / name
         try:
             digest.update(path.read_bytes())
@@ -1030,7 +1034,7 @@ def results(request: Request, q: str = ""):
 def admin(request: Request, q: str = "", event: str = "", status: str = "", page: int = 1):
     rows, updated, last_error, loaded = store.snapshot()
     options = _event_options(rows)
-    visible = attach_status(_filter_rows(rows, phone=None, query=q, event=event))
+    visible = attach_notes(attach_status(_filter_rows(rows, phone=None, query=q, event=event)), include_admin=True)
     wanted = (status or "").strip().lower()
     if wanted:
         visible = [row for row in visible if row.get("status") == wanted]
@@ -1055,6 +1059,7 @@ def admin(request: Request, q: str = "", event: str = "", status: str = "", page
         page_query=_admin_page_query(q, event, wanted, 0),
         refreshing=store.refreshing,
         can_edit_status=True,
+        show_win_notes=True,
         status_choices=[(key, STATUS_CHOICE_LABELS[key]) for key in WIN_STATUSES],
         status_legend=[(key, STATUS_LABELS[key]) for key in WIN_STATUSES],
     )
@@ -1155,6 +1160,103 @@ def admin_status(
     if params:
         target += "?" + "&".join(params)
     return RedirectResponse(target, status_code=303)
+
+
+def _admin_list_redirect(q: str, event: str, status_filter: str) -> RedirectResponse:
+    target = "/admin"
+    params = []
+    if q:
+        params.append("q=" + quote(q))
+    if event:
+        params.append("event=" + quote(event))
+    if status_filter:
+        params.append("status=" + quote(status_filter))
+    if params:
+        target += "?" + "&".join(params)
+    return RedirectResponse(target, status_code=303)
+
+
+@app.post("/admin/note")
+def admin_note(
+    request: Request,
+    win_id: str = Form(""),
+    kind: str = Form(""),
+    note: str = Form(""),
+    csrf_token: str = Form(""),
+    q: str = Form(""),
+    event: str = Form(""),
+    status_filter: str = Form(""),
+):
+    rejected = _csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    blocked = _require_admin_account(request)
+    if blocked is not None:
+        return blocked
+    wants_json = _wants_json(request)
+    wanted_kind = (kind or "").strip()
+    if wanted_kind not in {NOTE_DESIGNER, NOTE_ADMIN}:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": "That note could not be saved."}, status_code=400)
+        return _render(
+            request,
+            "message.html",
+            status_code=400,
+            title="Note",
+            heading="Could not save note",
+            message="That note could not be saved.",
+        )
+    win = _find_win(win_id)
+    if win is None:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": "That win is not on the current list."}, status_code=404)
+        return _render(
+            request,
+            "message.html",
+            status_code=404,
+            title="Not found",
+            heading="Win not found",
+            message="That win is not on the current list.",
+        )
+    try:
+        saved = upsert_win_note(
+            win_id=win_id,
+            kind=wanted_kind,
+            note=note,
+            updated_by=_admin_actor(request),
+            snapshot=snapshot_from_row(win),
+        )
+    except StatusError as exc:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=exc.status_code)
+        return _render(
+            request,
+            "message.html",
+            status_code=exc.status_code,
+            title="Note",
+            heading="Could not save note",
+            message=str(exc),
+        )
+    label = "designer note" if wanted_kind == NOTE_DESIGNER else "admin note"
+    log_activity(
+        actor_type="admin",
+        actor_email=_admin_actor(request),
+        action="win_note",
+        target=win_id,
+        result="ok",
+        request=request,
+        detail=f"{label} {'cleared' if not saved.get('note') else 'saved'}",
+    )
+    if wants_json:
+        payload = {
+            "ok": True,
+            "kind": wanted_kind,
+            "note": saved.get("note", ""),
+            "updated_by": saved.get("updated_by", ""),
+            "updated_label": saved.get("updated_label", ""),
+        }
+        return JSONResponse(payload)
+    return _admin_list_redirect(q, event, status_filter)
 
 
 def _import_page(request: Request, *, status_code: int = 200, error: str = "", preview: dict | None = None, notice: str = ""):

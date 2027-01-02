@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.activity import log_activity
 from app.claim_mail import send_email
@@ -15,12 +15,28 @@ from app.claim_token import claims_available, issue_claim_token, normalize_claim
 from app.claims import public_win, resolve_claim_key
 from app.phones import phone_tokens
 from app.store import store
-from app.win_status import STATUS_UNCLAIMED, STATUS_VOID, attach_status
+from app.win_status import (
+    NOTE_DESIGNER,
+    STATUS_UNCLAIMED,
+    STATUS_VOID,
+    StatusError,
+    attach_notes,
+    attach_status,
+    snapshot_from_row,
+    upsert_win_note,
+)
 from app.identity import mask_phone, normalize_designer_phone, normalize_email
 from app.id_session import ID_COOKIE, inspect_id_session, issue_id_session
 from app.session_ttl import expiry_notice, session_max_age_seconds
 from app.otp import CODE_SENT, OTP_COOKIE, check_otp, issue_otp
-from app.ratelimit import client_ip, otp_email_limiter, otp_ip_limiter, otp_phone_limiter
+from app.ratelimit import (
+    client_ip,
+    note_designer_limiter,
+    note_ip_limiter,
+    otp_email_limiter,
+    otp_ip_limiter,
+    otp_phone_limiter,
+)
 
 router = APIRouter()
 
@@ -311,7 +327,7 @@ def id_dashboard(request: Request):
             }
         )
     rows = []
-    for row in attach_status([*owned, *extra]):
+    for row in attach_notes(attach_status([*owned, *extra]), include_admin=False):
         status = row.get("status") or STATUS_UNCLAIMED
         claim_key = resolve_claim_key(row.get("win_id", ""))
         claim = claims.get(normalize_claim_key(claim_key)) or claims.get(normalize_claim_key(row.get("win_id", "")))
@@ -329,17 +345,28 @@ def id_dashboard(request: Request):
                 entry = None
             if entry:
                 spin_date = (entry.get("spun_at") or "")[:10] or entry.get("event_date", "")
-        rows.append(
-            {
-                **row,
-                "homeowner_name": row.get("homeowner") or row.get("homeowner_name") or "",
-                "homeowner_phone": mask_phone(row.get("homeowner_number", "")),
-                "prize": row.get("item_won") or row.get("prize") or "",
-                "spin_date": spin_date,
-                "claim_url": claim_url,
-                "can_claim": bool(claim_url) and status == STATUS_UNCLAIMED,
-            }
-        )
+        updated_by = row.get("designer_note_updated_by") or ""
+        if updated_by and updated_by == (designer.get("email") or ""):
+            note_by_label = "you"
+        elif updated_by:
+            note_by_label = "IDLah"
+        else:
+            note_by_label = ""
+        public = {
+            **row,
+            "homeowner_name": row.get("homeowner") or row.get("homeowner_name") or "",
+            "homeowner_phone": mask_phone(row.get("homeowner_number", "")),
+            "prize": row.get("item_won") or row.get("prize") or "",
+            "spin_date": spin_date,
+            "claim_url": claim_url,
+            "can_claim": bool(claim_url) and status == STATUS_UNCLAIMED,
+            "designer_note_by_label": note_by_label,
+        }
+        public.pop("admin_note", None)
+        public.pop("admin_note_updated_at", None)
+        public.pop("admin_note_updated_by", None)
+        public.pop("admin_note_updated_label", None)
+        rows.append(public)
     return _page(
         request,
         "id_dashboard.html",
@@ -347,3 +374,154 @@ def id_dashboard(request: Request):
         rows=rows,
         designer_email=designer.get("email", ""),
     )
+
+
+def _owned_win(designer: dict[str, str], win_id: str) -> dict[str, str] | None:
+    wanted = (win_id or "").strip()
+    if not wanted:
+        return None
+    snapshot, _updated, _err, _loaded = store.snapshot()
+    for row in snapshot:
+        if row.get("win_id") == wanted and designer_owns_row(row, designer):
+            return row
+    if wanted.startswith("spin:"):
+        try:
+            entry = find_entry_by_id(wanted.split(":", 1)[1])
+        except Exception:
+            entry = None
+        if entry and designer_owns(entry, designer):
+            return {
+                "event": entry.get("event_name", ""),
+                "id_firm": entry.get("id_company", ""),
+                "designer_name": entry.get("designer_name", ""),
+                "id_number": entry.get("designer_phone", ""),
+                "homeowner": entry.get("homeowner_name", ""),
+                "homeowner_number": entry.get("homeowner_phone", ""),
+                "item_won": entry.get("prize_label", ""),
+                "prize_value": "",
+                "win_id": wanted,
+            }
+    return None
+
+
+@router.post("/id/note")
+def id_note(
+    request: Request,
+    win_id: str = Form(""),
+    note: str = Form(""),
+    csrf_token: str = Form(""),
+    kind: str = Form(""),
+):
+    main_app = _helpers()
+    rejected = main_app._csrf_token_rejected(request, csrf_token)
+    if rejected is not None:
+        return rejected
+    designer = current_designer(request)
+    wants_json = main_app._wants_json(request)
+    if not designer:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": "Unauthorized"}, status_code=401)
+        return RedirectResponse("/login?next=/id", status_code=303)
+    if (kind or "").strip() and (kind or "").strip() != NOTE_DESIGNER:
+        log_activity(
+            actor_type="designer",
+            actor_email=designer.get("email", ""),
+            action="win_note",
+            target=win_id,
+            result="blocked",
+            request=request,
+            detail="designer note refused",
+        )
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": "That note could not be saved."}, status_code=403)
+        return _page(
+            request,
+            "message.html",
+            status_code=403,
+            title="Note",
+            heading="Could not save note",
+            message="That note could not be saved.",
+        )
+    allowed = note_ip_limiter.allow(client_ip(request)) and note_designer_limiter.allow(
+        designer.get("phone") or designer.get("email") or "blank"
+    )
+    if not allowed:
+        log_activity(
+            actor_type="designer",
+            actor_email=designer.get("email", ""),
+            action="win_note",
+            target=win_id,
+            result="blocked",
+            request=request,
+            detail="rate limited",
+        )
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": "Too many note saves. Wait a minute and try again."}, status_code=429)
+        return _page(
+            request,
+            "message.html",
+            status_code=429,
+            title="Note",
+            heading="Could not save note",
+            message="Too many note saves. Wait a minute and try again.",
+        )
+    win = _owned_win(designer, win_id)
+    if win is None:
+        log_activity(
+            actor_type="designer",
+            actor_email=designer.get("email", ""),
+            action="win_note",
+            target=win_id,
+            result="blocked",
+            request=request,
+            detail="not this designer's win",
+        )
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": "That win is not on your list."}, status_code=403)
+        return _page(
+            request,
+            "message.html",
+            status_code=403,
+            title="Note",
+            heading="Could not save note",
+            message="That win is not on your list.",
+        )
+    try:
+        saved = upsert_win_note(
+            win_id=win_id,
+            kind=NOTE_DESIGNER,
+            note=note,
+            updated_by=designer.get("email", ""),
+            snapshot=snapshot_from_row(win),
+        )
+    except StatusError as exc:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=exc.status_code)
+        return _page(
+            request,
+            "message.html",
+            status_code=exc.status_code,
+            title="Note",
+            heading="Could not save note",
+            message=str(exc),
+        )
+    log_activity(
+        actor_type="designer",
+        actor_email=designer.get("email", ""),
+        action="win_note",
+        target=win_id,
+        result="ok",
+        request=request,
+        detail="designer note saved" if saved.get("note") else "designer note cleared",
+    )
+    if wants_json:
+        return JSONResponse(
+            {
+                "ok": True,
+                "kind": NOTE_DESIGNER,
+                "note": saved.get("note", ""),
+                "updated_by": "you",
+                "updated_label": saved.get("updated_label", ""),
+            }
+        )
+    return RedirectResponse("/id", status_code=303)
