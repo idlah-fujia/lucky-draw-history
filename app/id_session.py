@@ -2,32 +2,72 @@
 
 from __future__ import annotations
 
-import time
-
 from app.session import _sign, _unsign
+from app import session_ttl
 
 ID_COOKIE = "ldh_id"
-ID_MAX_AGE = 7 * 24 * 60 * 60
 
 
-def issue_id_session(email: str, phone: str) -> str:
-    body = f"id:{email}:{phone}:{int(time.time()) + ID_MAX_AGE}".encode("utf-8")
+def issue_id_session(
+    email: str,
+    phone: str,
+    *,
+    issued_at: int | None = None,
+    last_activity: int | None = None,
+) -> str:
+    stamp = session_ttl.now()
+    issued = int(issued_at if issued_at is not None else stamp)
+    seen = int(last_activity if last_activity is not None else stamp)
+    body = f"id:{email}:{phone}:{issued}:{seen}".encode("utf-8")
     return _sign(body)
 
 
-def read_id_session(token: str | None) -> dict[str, str] | None:
+def inspect_id_session(token: str | None) -> tuple[dict[str, str] | None, str]:
     raw = _unsign(token or "")
     if raw is None:
-        return None
+        return None, ""
     try:
-        kind, email, phone, expiry = raw.decode("utf-8").split(":", 3)
-    except ValueError:
-        return None
+        parts = raw.decode("utf-8").split(":")
+    except UnicodeDecodeError:
+        return None, ""
+    if len(parts) == 4:
+        kind, email, phone, _expiry = parts
+        if kind != "id" or "@" not in email or not phone.isdigit() or len(phone) != 8:
+            return None, ""
+        return {"email": email, "phone": phone}, "legacy"
+    if len(parts) != 5:
+        return None, ""
+    kind, email, phone, issued_raw, seen_raw = parts
     if kind != "id" or "@" not in email or not phone.isdigit() or len(phone) != 8:
-        return None
+        return None, ""
     try:
-        if int(expiry) < int(time.time()):
-            return None
+        issued_at = int(issued_raw)
+        last_activity = int(seen_raw)
     except ValueError:
+        return None, ""
+    designer = {
+        "email": email,
+        "phone": phone,
+        "issued_at": str(issued_at),
+        "last_activity": str(last_activity),
+    }
+    reason = session_ttl.expiry_reason(issued_at, last_activity)
+    if reason:
+        return designer, reason
+    return designer, ""
+
+
+def read_id_session(token: str | None) -> dict[str, str] | None:
+    designer, reason = inspect_id_session(token)
+    if reason or designer is None:
         return None
-    return {"email": email, "phone": phone}
+    return designer
+
+
+def refresh_id_session(designer: dict[str, str]) -> str:
+    return issue_id_session(
+        designer["email"],
+        designer["phone"],
+        issued_at=int(designer.get("issued_at") or session_ttl.now()),
+        last_activity=session_ttl.now(),
+    )

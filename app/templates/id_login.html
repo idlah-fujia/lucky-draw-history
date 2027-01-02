@@ -19,6 +19,7 @@
     <label for="phone">Phone number</label>
     <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="32" placeholder="8-digit number" required>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    {% if notice %}<p class="callout" role="status">{{ notice }}</p>{% endif %}
     <button type="submit">Send code</button>
   </form>
   <p class="quiet-link"><a href="/login/admin">Admin sign in</a></p>

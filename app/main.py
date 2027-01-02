@@ -25,7 +25,12 @@ from app.activity import (
     start_activity_worker,
     stop_activity_worker,
 )
-from app.admin_session import ADMIN_COOKIE, ADMIN_MAX_AGE, issue_admin_session, read_admin_session
+from app.admin_session import (
+    ADMIN_COOKIE,
+    inspect_admin_session,
+    issue_admin_session,
+    refresh_admin_session,
+)
 from app.admin_store import (
     active_admin,
     add_admin,
@@ -44,7 +49,7 @@ from app.claim_mail import send_email
 from app.claim_routes import router as claim_router
 from app.claim_token import claim_base_url
 from app.id_routes import current_designer, router as id_router
-from app.id_session import ID_COOKIE
+from app.id_session import ID_COOKIE, inspect_id_session, refresh_id_session
 from app.identity import normalize_email, owner_emails
 from app.passwords import password_problem
 from app.reset_token import issue_reset_token, read_reset_token, reset_token_problem
@@ -75,11 +80,19 @@ from app.session import (
     PHONE_MAX_AGE,
     SESSION_COOKIE,
     configured_viewer_password,
+    inspect_session_role,
     issue_phone_token,
     issue_session_token,
     passwords_match,
     read_phone_token,
+    refresh_session_token,
     session_role,
+)
+from app.session_ttl import (
+    expiry_notice,
+    remaining_cookie_age,
+    session_idle_seconds,
+    session_max_age_seconds,
 )
 from app.sheets import ensure_writable_tabs, sheets_configured
 from app.store import format_sgt, store
@@ -166,7 +179,7 @@ async def lifespan(_app: FastAPI):
 def _static_version() -> str:
     digest = hashlib.sha256()
     static_dir = BASE / "static"
-    for name in ("style.css", "favicon.svg", "status-edit.js"):
+    for name in ("style.css", "favicon.svg", "status-edit.js", "js/ui.js", "js/idle.js"):
         path = static_dir / name
         try:
             digest.update(path.read_bytes())
@@ -190,10 +203,10 @@ def _secure(request: Request) -> bool:
 
 
 def _set_cookie(response, request: Request, name: str, value: str, max_age: int | None = None) -> None:
-    # Admin sessions stay 12 hours. The lookup cookie is short-lived so a later
+    # Sign-in cookies last at most 24 hours. The lookup cookie is short-lived so a later
     # visit (or a browser restoring /results) does not reopen the last number.
     if max_age is None:
-        max_age = 12 * 60 * 60
+        max_age = session_max_age_seconds()
     response.set_cookie(
         name,
         value,
@@ -207,6 +220,137 @@ def _set_cookie(response, request: Request, name: str, value: str, max_age: int 
 
 def _clear_cookie(response, request: Request, name: str) -> None:
     response.delete_cookie(name, path="/", httponly=True, secure=_secure(request), samesite="lax")
+
+
+def _cookie_already_touched(response: Response, name: str) -> bool:
+    needle = name.lower() + "="
+    for key, value in response.headers.items():
+        if key.lower() == "set-cookie" and value.lower().startswith(needle):
+            return True
+    return False
+
+
+def _login_with_reason(path: str, next_path: str, reason: str) -> str:
+    params = []
+    if next_path:
+        params.append("next=" + quote(next_path, safe="/"))
+    if reason:
+        params.append("reason=" + quote(reason, safe=""))
+    return path + (("?" + "&".join(params)) if params else "")
+
+
+def _expire_sessions(request: Request, response: Response) -> Response:
+    if getattr(request.state, "session_expiry_handled", False):
+        return response
+    request.state.session_expiry_handled = True
+    admin_reason = getattr(request.state, "admin_expired", "") or ""
+    designer_reason = getattr(request.state, "designer_expired", "") or ""
+    viewer_reason = getattr(request.state, "viewer_expired", "") or ""
+    if admin_reason:
+        account = getattr(request.state, "admin_expired_account", {}) or {}
+        log_activity(
+            actor_type="admin",
+            actor_email=account.get("email") or "",
+            action="session_expired",
+            target=account.get("email") or "",
+            result="ok",
+            request=request,
+            detail=admin_reason,
+        )
+        _clear_cookie(response, request, ADMIN_COOKIE)
+    if designer_reason:
+        designer = getattr(request.state, "designer_expired_account", {}) or {}
+        log_activity(
+            actor_type="designer",
+            actor_email=designer.get("email") or "",
+            action="session_expired",
+            target=designer.get("email") or "",
+            result="ok",
+            request=request,
+            detail=designer_reason,
+        )
+        _clear_cookie(response, request, ID_COOKIE)
+    if viewer_reason:
+        log_activity(
+            actor_type="admin",
+            action="session_expired",
+            result="ok",
+            request=request,
+            detail=viewer_reason,
+        )
+        _clear_cookie(response, request, SESSION_COOKIE)
+    return response
+
+
+def _touch_sessions(request: Request, response: Response) -> None:
+    path = request.scope.get("path", request.url.path)
+    if path in {"/logout", "/admin/logout", "/id/logout"}:
+        return
+    account = _admin_account(request)
+    if account and account.get("issued_at") and not _cookie_already_touched(response, ADMIN_COOKIE):
+        issued = int(account["issued_at"])
+        _set_cookie(
+            response,
+            request,
+            ADMIN_COOKIE,
+            refresh_admin_session(account),
+            max_age=remaining_cookie_age(issued),
+        )
+    designer = current_designer(request)
+    if designer and designer.get("issued_at") and not _cookie_already_touched(response, ID_COOKIE):
+        issued = int(designer["issued_at"])
+        _set_cookie(
+            response,
+            request,
+            ID_COOKIE,
+            refresh_id_session(designer),
+            max_age=remaining_cookie_age(issued),
+        )
+    if _request_role(request) == "viewer" and not _cookie_already_touched(response, SESSION_COOKIE):
+        payload = getattr(request.state, "viewer_session", None) or {}
+        if payload.get("issued_at"):
+            issued = int(payload["issued_at"])
+            _set_cookie(
+                response,
+                request,
+                SESSION_COOKIE,
+                refresh_session_token(payload),
+                max_age=remaining_cookie_age(issued),
+            )
+
+
+def _expired_redirect(request: Request, path: str) -> Response | None:
+    admin_reason = getattr(request.state, "admin_expired", "") or ""
+    designer_reason = getattr(request.state, "designer_expired", "") or ""
+    viewer_reason = getattr(request.state, "viewer_expired", "") or ""
+    if not (admin_reason or designer_reason or viewer_reason):
+        return None
+    if _admin_account(request) or current_designer(request) or _request_role(request):
+        return None
+    if _is_designer_path(path) or path in ("/", ""):
+        if designer_reason:
+            login = "/login"
+            reason = designer_reason
+        elif admin_reason or viewer_reason:
+            login = "/login/admin"
+            reason = admin_reason or viewer_reason
+        else:
+            return None
+    elif admin_reason or viewer_reason:
+        login = "/login/admin"
+        reason = admin_reason or viewer_reason
+    elif designer_reason:
+        # An expired designer cookie on an admin URL still goes to admin sign-in.
+        login = "/login/admin"
+        reason = ""
+    else:
+        return None
+    next_path = path if request.method == "GET" and path not in ("/", "") else ""
+    if _wants_html_page(request):
+        response = RedirectResponse(_login_with_reason(login, next_path, reason), status_code=303)
+        return _expire_sessions(request, response)
+    response = JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return _expire_sessions(request, response)
 
 
 def _csrf_token(request: Request) -> str:
@@ -228,6 +372,13 @@ def _render(request: Request, name: str, status_code: int = 200, **context):
     context.setdefault("admin_role", account.get("role") or "")
     context.setdefault("claim_layout", False)
     context.setdefault("static_version", STATIC_VERSION)
+    context.setdefault("idle_seconds", session_idle_seconds())
+    designer = current_designer(request)
+    idle_login = "/login" if designer or _is_designer_path(request.scope.get("path", request.url.path)) else "/login/admin"
+    context.setdefault("idle_login", idle_login)
+    signed_in_page = bool(account) or bool(designer) or (_request_role(request) == "viewer")
+    path = request.scope.get("path", request.url.path)
+    context.setdefault("idle_watch", signed_in_page and path not in LOGIN_PATHS)
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
@@ -235,7 +386,12 @@ def _admin_account(request: Request) -> dict[str, str] | None:
     cached = getattr(request.state, "admin_account", None)
     if cached is not None:
         return cached or None
-    account = read_admin_session(request.cookies.get(ADMIN_COOKIE))
+    account, reason = inspect_admin_session(request.cookies.get(ADMIN_COOKIE))
+    if reason:
+        request.state.admin_expired = reason
+        request.state.admin_expired_account = account or {}
+        request.state.admin_account = {}
+        return None
     if account and account.get("break_glass") != "1":
         live = active_admin(account.get("email", ""))
         if live is None:
@@ -257,9 +413,14 @@ def _request_role(request: Request) -> str | None:
     if _admin_account(request):
         request.state.role = "admin"
         return "admin"
-    role = session_role(request.cookies.get(SESSION_COOKIE))
+    role, reason, payload = inspect_session_role(request.cookies.get(SESSION_COOKIE))
+    if reason:
+        request.state.viewer_expired = reason
+        request.state.role = ""
+        return None
     if role == "viewer":
         request.state.role = role
+        request.state.viewer_session = payload or {}
         return role
     request.state.role = ""
     return None
@@ -331,6 +492,11 @@ def _harden(response: Response, request: Request | None = None) -> Response:
 
 
 def _finish(request: Request, response: Response) -> Response:
+    if getattr(request.state, "admin_expired", "") or getattr(request.state, "designer_expired", "") or getattr(request.state, "viewer_expired", ""):
+        if not (_admin_account(request) or current_designer(request) or _request_role(request)):
+            _expire_sessions(request, response)
+    else:
+        _touch_sessions(request, response)
     hardened = _harden(response, request)
     started = getattr(request.state, "started_at", None)
     duration_ms = 0
@@ -394,6 +560,17 @@ async def require_sign_in(request: Request, call_next):
         return _finish(request, PlainTextResponse("Not found", status_code=404))
     signed_in = _is_signed_in(request)
     designer = current_designer(request)
+    if path == "/session/ping":
+        if signed_in or designer:
+            return _finish(request, Response(status_code=204))
+        expired = _expired_redirect(request, path)
+        if expired is not None:
+            return _finish(request, expired)
+        return _finish(request, JSONResponse({"detail": "Unauthorized"}, status_code=401))
+    if not _is_public(path):
+        expired = _expired_redirect(request, path)
+        if expired is not None and not signed_in and not designer:
+            return _finish(request, expired)
     if _is_designer_path(path) and not _is_public(path):
         if designer:
             rejected = _csrf_origin_rejected(request)
@@ -586,7 +763,7 @@ def _admin_login_success(request: Request, account: dict[str, str], next: str):
             role=account.get("role") or "admin",
             password_version=account.get("password_version") or "0",
         ),
-        max_age=ADMIN_MAX_AGE,
+        max_age=session_max_age_seconds(),
     )
     request.state.role = "admin"
     log_admin_action("admin_login", account.get("role") or "admin")
@@ -610,10 +787,20 @@ def _moved_login(request: Request, target: str) -> RedirectResponse:
 
 @app.get("/login/admin", response_class=HTMLResponse)
 @app.get("/admin/login", response_class=HTMLResponse)
-def login_form(request: Request, next: str = ""):
+def login_form(request: Request, next: str = "", reason: str = ""):
+    notice = expiry_notice(reason)
+    if notice:
+        response = _login_page(request, error="" if _sign_in_ready() else NOT_CONFIGURED, notice=notice, next=next)
+        _clear_cookie(response, request, ADMIN_COOKIE)
+        _clear_cookie(response, request, SESSION_COOKIE)
+        return response
     if _is_signed_in(request):
         return RedirectResponse(_safe_next(next), status_code=303)
     error = "" if _sign_in_ready() else NOT_CONFIGURED
+    expired = getattr(request.state, "admin_expired", "") or getattr(request.state, "viewer_expired", "")
+    if expired:
+        response = _login_page(request, error=error, notice=expiry_notice(expired), next=next)
+        return _expire_sessions(request, response)
     return _login_page(request, error=error, next=next)
 
 
@@ -1237,7 +1424,7 @@ def admin_account_password(
         request,
         ADMIN_COOKIE,
         issue_admin_session(email=updated["email"], role=updated.get("role") or "admin", password_version=updated.get("password_version") or "0"),
-        max_age=ADMIN_MAX_AGE,
+        max_age=session_max_age_seconds(),
     )
     return response
 

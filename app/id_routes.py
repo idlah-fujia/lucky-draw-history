@@ -17,7 +17,8 @@ from app.phones import phone_tokens
 from app.store import store
 from app.win_status import STATUS_UNCLAIMED, STATUS_VOID, attach_status
 from app.identity import mask_phone, normalize_designer_phone, normalize_email
-from app.id_session import ID_COOKIE, ID_MAX_AGE, issue_id_session, read_id_session
+from app.id_session import ID_COOKIE, inspect_id_session, issue_id_session
+from app.session_ttl import expiry_notice, session_max_age_seconds
 from app.otp import CODE_SENT, OTP_COOKIE, check_otp, issue_otp
 from app.ratelimit import client_ip, otp_email_limiter, otp_ip_limiter, otp_phone_limiter
 
@@ -39,7 +40,12 @@ def current_designer(request: Request) -> dict[str, str] | None:
     cached = getattr(request.state, "designer", None)
     if cached is not None:
         return cached or None
-    designer = read_id_session(request.cookies.get(ID_COOKIE))
+    designer, reason = inspect_id_session(request.cookies.get(ID_COOKIE))
+    if reason:
+        request.state.designer_expired = reason
+        request.state.designer_expired_account = designer or {}
+        request.state.designer = {}
+        return None
     request.state.designer = designer or {}
     return designer
 
@@ -86,17 +92,34 @@ def old_id_login_code(request: Request):
 
 
 @router.get("/login", response_class=HTMLResponse)
-def id_login_form(request: Request, next: str = ""):
+def id_login_form(request: Request, next: str = "", reason: str = ""):
+    main_app = _helpers()
+    notice = expiry_notice(reason)
+    if notice:
+        response = _page(
+            request,
+            "id_login.html",
+            title="Designer sign in",
+            next=_safe_next(next) if next else "",
+            error="",
+            notice=notice,
+        )
+        main_app._clear_cookie(response, request, ID_COOKIE)
+        return response
     if current_designer(request):
         return RedirectResponse(_safe_next(next), status_code=303)
-    return _page(
+    expired = getattr(request.state, "designer_expired", "") or ""
+    response = _page(
         request,
         "id_login.html",
         title="Designer sign in",
         next=_safe_next(next) if next else "",
         error="",
-        notice="",
+        notice=expiry_notice(expired),
     )
+    if expired:
+        return main_app._expire_sessions(request, response)
+    return response
 
 
 @router.post("/login")
@@ -174,7 +197,13 @@ def id_code(request: Request, code: str = Form(""), next: str = Form(""), csrf_t
             main_app._set_cookie(response, request, OTP_COOKIE, updated, max_age=10 * 60)
         return response
     response = RedirectResponse(_safe_next(next), status_code=303)
-    main_app._set_cookie(response, request, ID_COOKIE, issue_id_session(payload["email"], payload["phone"]), max_age=ID_MAX_AGE)
+    main_app._set_cookie(
+        response,
+        request,
+        ID_COOKIE,
+        issue_id_session(payload["email"], payload["phone"]),
+        max_age=session_max_age_seconds(),
+    )
     main_app._clear_cookie(response, request, OTP_COOKIE)
     request.state.designer = {"email": payload["email"], "phone": payload["phone"]}
     log_activity(
